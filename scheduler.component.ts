@@ -287,9 +287,7 @@ get filteredSchedule(): ScheduledExam[] {
       exam.CODE.toLowerCase().includes(query) ||
       exam.SUBJECT_ID.toLowerCase().includes(query) ||
       exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
-      exam.COURSE.toLowerCase().includes(query) ||
       exam.INSTRUCTOR.toLowerCase().includes(query) ||
-      exam.DEPT.toLowerCase().includes(query) ||
       (exam.PROCTOR && exam.PROCTOR.toLowerCase().includes(query))
     );
   }
@@ -297,7 +295,7 @@ get filteredSchedule(): ScheduledExam[] {
   // Apply department filter
   if (this.selectedGeneratedDept) {
     filtered = filtered.filter(exam => 
-      exam.DEPT.toUpperCase() === this.selectedGeneratedDept.toUpperCase()
+      exam.DEPT_SUB.toUpperCase() === this.selectedGeneratedDept.toUpperCase()
     );
   }
   
@@ -360,8 +358,7 @@ get filteredSchedule(): ScheduledExam[] {
               e.SUBJECT_ID.toLowerCase().includes(query) ||
               e.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
               e.CODE.toLowerCase().includes(query) ||
-              e.INSTRUCTOR.toLowerCase().includes(query) ||
-              e.DEPT.toLowerCase().includes(query)
+              e.INSTRUCTOR.toLowerCase().includes(query)
             )
           })).filter((g: any) => g.exams.length > 0)
         })).filter((yg: any) => yg.groups.length > 0)
@@ -400,17 +397,13 @@ get filteredSchedule(): ScheduledExam[] {
               exam.CODE.toLowerCase().includes(query) ||
               exam.SUBJECT_ID.toLowerCase().includes(query) ||
               exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
-              exam.INSTRUCTOR.toLowerCase().includes(query) ||
-              exam.DEPT.toLowerCase().includes(query);
+              exam.INSTRUCTOR.toLowerCase().includes(query) ;
+        
 
-            const matchesCourse = !this.selectedCourseFilter || 
-              exam.COURSE.toLowerCase().trim() === this.selectedCourseFilter.toLowerCase().trim();
             const matchesYear = !this.selectedYearFilter || exam.YEAR_LEVEL === this.selectedYearFilter;
-            const matchesDept = !this.selectedDeptFilter || 
-              exam.DEPT.toUpperCase() === this.selectedDeptFilter.toUpperCase();
             const matchesRowYear = exam.YEAR_LEVEL === year;
 
-            return matchesSearch && matchesCourse && matchesYear && matchesDept && matchesRowYear;
+            return matchesSearch && matchesYear  && matchesRowYear;
           });
         });
 
@@ -439,17 +432,14 @@ get filteredSchedule(): ScheduledExam[] {
                   exam.CODE.toLowerCase().includes(query) ||
                   exam.SUBJECT_ID.toLowerCase().includes(query) ||
                   exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
-                  exam.INSTRUCTOR.toLowerCase().includes(query) ||
-                  exam.DEPT.toLowerCase().includes(query);
+                  exam.INSTRUCTOR.toLowerCase().includes(query) 
 
-                const matchesCourse = !this.selectedCourseFilter || 
-                  exam.COURSE.toLowerCase().trim() === this.selectedCourseFilter.toLowerCase().trim();
+             
                 const matchesYear = !this.selectedYearFilter || exam.YEAR_LEVEL === this.selectedYearFilter;
-                const matchesDept = !this.selectedDeptFilter || 
-                  exam.DEPT.toUpperCase() === this.selectedDeptFilter.toUpperCase();
+              
                 const matchesRowYear = exam.YEAR_LEVEL === y.year;
 
-                return matchesSearch && matchesCourse && matchesYear && matchesDept && matchesRowYear;
+                return matchesSearch && matchesYear && matchesRowYear;
               });
             });
 
@@ -2047,9 +2037,7 @@ const searchLower = this.searchQuery ? this.searchQuery.toLowerCase() : '';
             newSlots[slotKey] = exams.filter(exam => {
               const subjectId = (exam.subjectId || exam.SUBJECT_ID || '').toLowerCase();
               const title = (exam.title || exam.DESCRIPTIVE_TITLE || '').toLowerCase();
-              const dept = (exam.dept || exam.DEPT || '').toLowerCase();
-              const programs = (exam.course || exam.COURSE || '').toLowerCase();
-              return subjectId.includes(searchLower) || title.includes(searchLower) || dept.includes(searchLower);
+              return subjectId.includes(searchLower) || title.includes(searchLower);
             });
           });
           yearObj.slots = newSlots;
@@ -4391,8 +4379,7 @@ private executeFiltering() {
         exam.PROCTOR,
         exam.ROOM,
         exam.DAY,
-        exam.SUBJECT_ID,
-        exam.DEPT
+        exam.SUBJECT_ID
       ]
         .map(s => (s ? s.toString().toLowerCase() : ""))
         .join(" ");
