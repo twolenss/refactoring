@@ -368,87 +368,108 @@ get filteredSchedule(): ScheduledExam[] {
     return filtered;
   }
 
-  get filteredCourseGrid(): CourseGrid[] {
-    if (!this.courseGridData || !this.courseGridData.grid || !this.activeDay) return [];
+get filteredCourseGrid(): CourseGrid[] {
+  if (!this.courseGridData || !this.courseGridData.grid || !this.activeDay) return [];
 
-    const dayGrid = this.courseGridData.grid[this.activeDay] || {};
+  const dayGrid = this.courseGridData.grid[this.activeDay] || {};
 
-    return this.courseGridData.courses.map(course => {
-      const existingYears = new Set<number>();
-      
-      this.timeSlots.forEach(slot => {
-        const exams = dayGrid[course] && dayGrid[course][slot] ? dayGrid[course][slot] : [];
-        exams.forEach((exam: any) => {
-          existingYears.add(exam.yearLevel);
-        });
+  // ✅ FIX: Filter courses based on selectedCourseFilter
+  let coursesToShow = this.courseGridData.courses;
+  
+  if (this.selectedCourseFilter) {
+    coursesToShow = coursesToShow.filter(course => 
+      course === this.selectedCourseFilter
+    );
+  }
+
+  return coursesToShow.map(course => {
+    const existingYears = new Set<number>();
+    
+    this.timeSlots.forEach(slot => {
+      const exams = dayGrid[course] && dayGrid[course][slot] ? dayGrid[course][slot] : [];
+      exams.forEach((exam: any) => {
+        existingYears.add(exam.yearLevel);
       });
-
-      const years: YearSlots[] = Array.from(existingYears).sort((a, b) => a - b).map(year => {
-        const slots: { [slot: string]: ScheduledExam[] } = {};
-
-        this.timeSlots.forEach(slot => {
-          const exams: ScheduledExam[] =
-            dayGrid[course] && dayGrid[course][slot] ? dayGrid[course][slot] : [];
-
-          slots[slot] = exams.filter(exam => {
-            const query = this.searchQuery ? this.searchQuery.toLowerCase() : '';
-            const matchesSearch =
-              !query ||
-              exam.CODE.toLowerCase().includes(query) ||
-              exam.SUBJECT_ID.toLowerCase().includes(query) ||
-              exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
-              exam.INSTRUCTOR.toLowerCase().includes(query) ;
-        
-
-            const matchesYear = !this.selectedYearFilter || exam.YEAR_LEVEL === this.selectedYearFilter;
-            const matchesRowYear = exam.YEAR_LEVEL === year;
-
-            return matchesSearch && matchesYear  && matchesRowYear;
-          });
-        });
-
-        return { year, slots };
-      });
-
-      return { course, years };
     });
+
+    const years: YearSlots[] = Array.from(existingYears).sort((a, b) => a - b).map(year => {
+      const slots: { [slot: string]: ScheduledExam[] } = {};
+
+      this.timeSlots.forEach(slot => {
+        const exams: ScheduledExam[] =
+          dayGrid[course] && dayGrid[course][slot] ? dayGrid[course][slot] : [];
+
+        slots[slot] = exams.filter(exam => {
+          const query = this.searchQuery ? this.searchQuery.toLowerCase() : '';
+          const matchesSearch =
+            !query ||
+            exam.CODE.toLowerCase().includes(query) ||
+            exam.SUBJECT_ID.toLowerCase().includes(query) ||
+            exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
+            exam.INSTRUCTOR.toLowerCase().includes(query);
+
+          const matchesYear = !this.selectedYearFilter || exam.YEAR_LEVEL === this.selectedYearFilter;
+          const matchesRowYear = exam.YEAR_LEVEL === year;
+          
+          // ✅ ADD: Department filter (optional, if you want it in Course Grid)
+          const matchesDept = !this.selectedDeptFilter || 
+            (exam.DEPT && exam.DEPT.toUpperCase() === this.selectedDeptFilter.toUpperCase());
+
+          return matchesSearch && matchesYear && matchesRowYear && matchesDept;
+        });
+      });
+
+      return { year, slots };
+    });
+
+    return { course, years };
+  });
+}
+
+ get filteredCourseGridNonEmpty(): CourseGrid[] {
+  // ✅ Apply course filter first
+  let baseFiltered = this.filteredCourseGrid;
+  
+  if (this.selectedCourseFilter) {
+    baseFiltered = baseFiltered.filter(c => c.course === this.selectedCourseFilter);
   }
+  
+  return baseFiltered
+    .map(c => ({
+      ...c,
+      years: c.years
+        .map(y => {
+          const typedSlots: { [slot: string]: ScheduledExam[] } = y.slots;
+          const filteredSlots: { [slot: string]: ScheduledExam[] } = {};
 
-  get filteredCourseGridNonEmpty(): CourseGrid[] {
-    return this.filteredCourseGrid
-      .map(c => ({
-        ...c,
-        years: c.years
-          .map(y => {
-            const typedSlots: { [slot: string]: ScheduledExam[] } = y.slots;
-            const filteredSlots: { [slot: string]: ScheduledExam[] } = {};
+          Object.entries(typedSlots).forEach(([slot, exams]) => {
+            const safeExams: ScheduledExam[] = exams || [];
+            filteredSlots[slot] = safeExams.filter(exam => {
+              const query = this.searchQuery ? this.searchQuery.toLowerCase() : '';
+              const matchesSearch =
+                !query ||
+                exam.CODE.toLowerCase().includes(query) ||
+                exam.SUBJECT_ID.toLowerCase().includes(query) ||
+                exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
+                exam.INSTRUCTOR.toLowerCase().includes(query);
 
-            Object.entries(typedSlots).forEach(([slot, exams]) => {
-              const safeExams: ScheduledExam[] = exams || [];
-              filteredSlots[slot] = safeExams.filter(exam => {
-                const query = this.searchQuery ? this.searchQuery.toLowerCase() : '';
-                const matchesSearch =
-                  !query ||
-                  exam.CODE.toLowerCase().includes(query) ||
-                  exam.SUBJECT_ID.toLowerCase().includes(query) ||
-                  exam.DESCRIPTIVE_TITLE.toLowerCase().includes(query) ||
-                  exam.INSTRUCTOR.toLowerCase().includes(query) 
-
-             
-                const matchesYear = !this.selectedYearFilter || exam.YEAR_LEVEL === this.selectedYearFilter;
+              const matchesYear = !this.selectedYearFilter || exam.YEAR_LEVEL === this.selectedYearFilter;
+              const matchesRowYear = exam.YEAR_LEVEL === y.year;
               
-                const matchesRowYear = exam.YEAR_LEVEL === y.year;
+              // ✅ ADD: Department filter
+              const matchesDept = !this.selectedDeptFilter || 
+                (exam.DEPT && exam.DEPT.toUpperCase() === this.selectedDeptFilter.toUpperCase());
 
-                return matchesSearch && matchesYear && matchesRowYear;
-              });
+              return matchesSearch && matchesYear && matchesRowYear && matchesDept;
             });
+          });
 
-            return { ...y, slots: filteredSlots };
-          })
-          .filter(y => Object.values(y.slots).some(exs => exs.length > 0))
-      }))
-      .filter(c => c.years.length > 0);
-  }
+          return { ...y, slots: filteredSlots };
+        })
+        .filter(y => Object.values(y.slots).some(exs => exs.length > 0))
+    }))
+    .filter(c => c.years.length > 0);
+}
 
   get uniqueCourses(): string[] {
     return Array.from(new Set(this.generatedSchedule.map(e => e.COURSE))).sort();
@@ -474,6 +495,7 @@ get filteredSchedule(): ScheduledExam[] {
     } else {
       this.availableYearsForCourse = [];
       this.selectedYearFilter = null;
+      this
     }
   }
 
