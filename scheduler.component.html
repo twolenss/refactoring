@@ -101,7 +101,6 @@
     <h1 class="app-title"> Exam Scheduler</h1>
   </div>
 
-  
   <div class="nav-right">
     <button 
       class="nav-btn" 
@@ -164,123 +163,111 @@
 
   <!-- STEP 2: GENERATED SCHEDULE -->
   <div *ngIf="currentStep === 'generate'" class="card">
+    
     <div class="card-header">
-      <h2>Generated Schedule</h2>
-      <div class="button-group">
-        <!-- <button class="btnback" (click)="goToStep('import')">
-          ⬅ Back
-        </button> -->
-        <button class="btn btn-outline" (click)="downloadScheduleCSV()">
-          💾 Download CSV
-        </button>
-      </div>
+        <h2>Generated Schedule</h2>
+        <div class="button-group">
+            <button class="btn btn-outline" (click)="downloadScheduleCSV()">
+              💾 Download CSV
+            </button>
+            <button 
+              class="btn"
+              [class.btn-warning]="getTotalConflicts() > 0"
+              [class.btn-success]="getTotalConflicts() === 0"
+              (click)="showConflictPanel = true">
+              <mat-icon>{{ getTotalConflicts() > 0 ? 'warning' : 'check_circle' }}</mat-icon>
+              Exams with No Rooms
+              <span class="badge" *ngIf="getTotalConflicts() > 0">{{ getTotalConflicts() }}</span>
+            </button>
+        </div>
     </div>
 
     <p class="subtitle">{{ generatedSchedule.length }} exams scheduled</p>
 
-    
     <!-- NEW: Search Bar -->
-      <div class="enhanced-filter-section">
-    <!-- Search Bar -->
-    <div class="filter-row">
-      <mat-form-field appearance="outline" class="search-field-wide">
-        <mat-label>🔍 Search exams...</mat-label>
-        <input 
-          matInput 
-          [(ngModel)]="searchQuery" 
-          (ngModelChange)="applyGeneratedFilters()"
-          placeholder="Search by code, subject, title, or instructor"
-        />
-        <button mat-icon-button matSuffix *ngIf="searchQuery" (click)="searchQuery=''; applyGeneratedFilters()">
-          <mat-icon>close</mat-icon>
-        </button>
-      </mat-form-field>
+    <div class="enhanced-filter-section">
+        <div class="filter-row">
+            <mat-form-field appearance="outline" class="search-field-wide">
+                <mat-label>🔍 Search exams...</mat-label>
+                <input 
+                    matInput 
+                    [(ngModel)]="searchQuery" 
+                    (ngModelChange)="applyGeneratedFilters()"
+                    placeholder="Search by code, subject, title, instructor, or department"
+                />
+                <button mat-icon-button matSuffix *ngIf="searchQuery" (click)="searchQuery=''; applyGeneratedFilters()">
+                    <mat-icon>close</mat-icon>
+                </button>
+            </mat-form-field>
+        </div>
+
+        <!-- Cascading Filters -->
+        <div class="filter-row">
+            <!-- Step 1: Department -->
+            <div class="filter-group">
+                <mat-form-field appearance="outline">
+                    <mat-label>🏛️ Step 1: Select Department</mat-label>
+                    <mat-select 
+                        [(ngModel)]="selectedGeneratedDept"
+                        (selectionChange)="onGeneratedDeptChange()">
+                        <mat-option value="">All Departments</mat-option>
+                        <mat-option *ngFor="let dept of uniqueGeneratedDepartments" [value]="dept">
+                            {{ dept }}
+                        </mat-option>
+                    </mat-select>
+                </mat-form-field>
+            </div>
+
+            <!-- Step 2: Program -->
+            <div class="filter-group">
+                <mat-form-field appearance="outline">
+                    <mat-label>📚 Step 2: Select Program</mat-label>
+                    <mat-select 
+                        [(ngModel)]="selectedGeneratedCourse"
+                        (selectionChange)="onGeneratedCourseChange()"
+                        [disabled]="!selectedGeneratedDept">
+                        <mat-option value="">All Programs</mat-option>
+                        <mat-option *ngFor="let course of availableGeneratedCourses" [value]="course">
+                            {{ course }}
+                        </mat-option>
+                    </mat-select>
+                    <mat-hint *ngIf="!selectedGeneratedDept">Select a department first</mat-hint>
+                </mat-form-field>
+            </div>
+
+            <!-- Step 3: Year -->
+            <div class="filter-group">
+                <mat-form-field appearance="outline">
+                    <mat-label>🎓 Step 3: Select Year Level</mat-label>
+                    <mat-select 
+                        [(ngModel)]="selectedGeneratedYear"
+                        (selectionChange)="applyGeneratedFilters()"
+                        [disabled]="!selectedGeneratedCourse">
+                        <mat-option [value]="null">All Years</mat-option>
+                        <mat-option *ngFor="let year of availableGeneratedYears" [value]="year">
+                            Year {{ year }}
+                        </mat-option>
+                    </mat-select>
+                    <mat-hint *ngIf="!selectedGeneratedCourse">Select a program first</mat-hint>
+                </mat-form-field>
+            </div>
+
+            <!-- Clear Filters Button -->
+            <button 
+                class="btn btn-outline-sm" 
+                (click)="clearGeneratedFilters()"
+                *ngIf="selectedGeneratedDept || selectedGeneratedCourse || selectedGeneratedYear || searchQuery">
+                <mat-icon>clear_all</mat-icon>
+                Clear Filters
+            </button>
+        </div>
+
+        <!-- Results Count -->
+        <div class="results-info">
+            <mat-icon>info</mat-icon>
+            <span>Showing {{ filteredSchedule.length }} of {{ generatedSchedule.length }} exams</span>
+        </div>
     </div>
-
-    <!-- Cascading Filters: Department → Program → Year -->
-    <div class="filter-row">
-      <!-- Step 1: Department Filter -->
-      <div class="filter-group">
-        <mat-form-field appearance="outline">
-          <mat-label>🏛️ Step 1: Select Department</mat-label>
-          <mat-select 
-            [(ngModel)]="selectedGeneratedDept"
-            (selectionChange)="onGeneratedDeptChange()">
-            <mat-option value="">All Departments</mat-option>
-            <mat-option *ngFor="let dept of uniqueGeneratedDepartments" [value]="dept">
-              {{ dept }}
-            </mat-option>
-          </mat-select>
-        </mat-form-field>
-      </div>
-
-      <!-- Step 2: Program Filter (enabled after department) -->
-      <div class="filter-group">
-        <mat-form-field appearance="outline">
-          <mat-label>📚 Step 2: Select Program</mat-label>
-          <mat-select 
-            [(ngModel)]="selectedGeneratedCourse"
-            (selectionChange)="onGeneratedCourseChange()"
-            [disabled]="!selectedGeneratedDept">
-            <mat-option value="">All Programs</mat-option>
-            <mat-option *ngFor="let course of availableGeneratedCourses" [value]="course">
-              {{ course }}
-            </mat-option>
-          </mat-select>
-          <mat-hint *ngIf="!selectedGeneratedDept">Select a department first</mat-hint>
-        </mat-form-field>
-      </div>
-
-      <!-- Step 3: Year Level Filter (enabled after program) -->
-      <div class="filter-group">
-        <mat-form-field appearance="outline">
-          <mat-label>🎓 Step 3: Select Year Level</mat-label>
-          <mat-select 
-            [(ngModel)]="selectedGeneratedYear"
-            (selectionChange)="applyGeneratedFilters()"
-            [disabled]="!selectedGeneratedCourse">
-            <mat-option [value]="null">All Years</mat-option>
-            <mat-option *ngFor="let year of availableGeneratedYears" [value]="year">
-              Year {{ year }}
-            </mat-option>
-          </mat-select>
-          <mat-hint *ngIf="!selectedGeneratedCourse">Select a program first</mat-hint>
-        </mat-form-field>
-      </div>
-
-      <!-- Clear Filters Button -->
-      <button 
-        class="btn btn-outline-sm" 
-        (click)="clearGeneratedFilters()"
-        *ngIf= "selectedGeneratedCourse || selectedGeneratedYear || searchQuery">
-        <mat-icon>clear_all</mat-icon>
-        Clear Filters
-      </button>
-    </div>
-
-    <!-- Active Filters Display -->
-    <!-- <div class="active-filters" *ngIf="selectedGeneratedDept || selectedGeneratedCourse || selectedGeneratedYear">
-      <span class="filter-label">Active Filters:</span>
-      <span class="filter-chip" *ngIf="selectedGeneratedDept">
-        <strong>Dept:</strong> {{ selectedGeneratedDept }}
-        <button (click)="selectedGeneratedDept=''; onGeneratedDeptChange()">✕</button>
-      </span>
-      <span class="filter-chip" *ngIf="selectedGeneratedCourse">
-        <strong>Program:</strong> {{ selectedGeneratedCourse }}
-        <button (click)="selectedGeneratedCourse=''; onGeneratedCourseChange()">✕</button>
-      </span>
-      <span class="filter-chip" *ngIf="selectedGeneratedYear">
-        <strong>Year:</strong> {{ selectedGeneratedYear }}
-        <button (click)="selectedGeneratedYear=null; applyGeneratedFilters()">✕</button>
-      </span>
-    </div> -->
-
-    <!-- Results Count -->
-    <div class="results-info">
-      <mat-icon>info</mat-icon>
-      <span>Showing {{ filteredSchedule.length }} of {{ generatedSchedule.length }} exams</span>
-    </div>
-  </div>
 
     <div class="table-responsive">
       <table class="data-table">
@@ -300,175 +287,221 @@
             <th>Actions</th>
           </tr>
         </thead>
+
+        <!-- TABLE BODY -->
         <tbody>
-<tr *ngFor="let exam of filteredSchedule; let idx = index; trackBy: trackByExam">
-  
-  <!-- CODE COLUMN -->
-  <td>
-    <input 
-      *ngIf="isExamBeingEdited(exam)" 
-      class="form-control-sm" 
-      [(ngModel)]="editedExam.CODE"
-    />
-    <span *ngIf="!isExamBeingEdited(exam)">{{ exam.CODE }}</span>
-  </td>
+          <tr *ngFor="let exam of displayedSchedule; let idx = index; trackBy: trackByExam"
+    [class.conflict-row]="currentStep === 'generate' ? exam.HAS_ROOM_CONFLICT : exam.HAS_PROCTOR_CONFLICT">
 
-  <!-- SUBJECT_ID COLUMN -->
-  <td>{{ exam.SUBJECT_ID }}</td>
+            
+            <!-- CODE -->
+            <td>
+              <mat-icon *ngIf="exam.HAS_ROOM_CONFLICT" class="conflict-indicator" title="This exam has conflicts">
+                warning
+              </mat-icon>
+              <input *ngIf="editingRow === idx" class="form-control-sm" [(ngModel)]="editedExam.CODE"/>
+              <span *ngIf="editingRow !== idx">{{ exam.CODE }}</span>
+            </td>
 
-  <!-- TITLE COLUMN -->
-  <td class="truncate">{{ exam.DESCRIPTIVE_TITLE }}</td>
+            <td>{{ exam.SUBJECT_ID }}</td>
 
-  <!-- COURSE COLUMN -->
-  <td>{{ exam.COURSE }}</td>
+            <td class="truncate">{{ exam.DESCRIPTIVE_TITLE }}</td>
 
-   <!-- COURSE COLUMN -->
-  <td>{{ exam.DEPT_SUB }}</td>
+            <td>{{ exam.COURSE }}</td>
 
-  <!-- YEAR LEVEL COLUMN -->
-  <td>
-    <span class="year-level-badge">{{ exam.YEAR_LEVEL }}</span>
-  </td>
+            <td>{{ exam.DEPT_SUB }}</td>
 
-  <!-- INSTRUCTOR COLUMN -->
-  <td>{{ exam.INSTRUCTOR }}</td>
+            <td><span class="year-level-badge">{{ exam.YEAR_LEVEL }}</span></td>
 
-  <!-- DEPT COLUMN -->
-  <td>{{ exam.DEPT }}</td>
+            <td>{{ exam.INSTRUCTOR }}</td>
 
-  <!-- DAY COLUMN (with edit interface) -->
-  <td>
-    <!-- EDITING MODE - Show dropdowns -->
-    <div *ngIf="isExamBeingEdited(exam)" class="edit-step-container">
-      <div class="step-label">
-        <span class="step-number">1</span>
-        <span class="step-text">Select Day</span>
-      </div>
-      <mat-form-field appearance="outline" class="edit-field">
-        <mat-label>Choose Day</mat-label>
-        <mat-select 
-          [(ngModel)]="editedExam.DAY"
-          (ngModelChange)="onEditDayChange()">
-          <mat-option value="">-- Select Day --</mat-option>
-          <mat-option *ngFor="let d of days; let i = index" [value]="d">
-            <div class="day-option">
-              <span class="day-name">{{ d }}</span>
-              <span class="day-date" *ngIf="examDates[i]">{{ examDates[i] | date:'MMM dd' }}</span>
-            </div>
-          </mat-option>
-        </mat-select>
-      </mat-form-field>
-    </div>
+            <td>{{ exam.DEPT }}</td>
 
-    <!-- DISPLAY MODE - Show value -->
-    <span *ngIf="!isExamBeingEdited(exam)" class="display-value">{{ exam.DAY }}</span>
-  </td>
+            <!-- DAY -->
+            <td>
+              <div *ngIf="editingRow === idx" class="edit-step-container">
+                <div class="step-label"><span class="step-number">1</span><span class="step-text">Select Day</span></div>
+                <mat-form-field appearance="outline" class="edit-field">
+                  <mat-label>Choose Day</mat-label>
+                  <mat-select [(ngModel)]="editedExam.DAY" (ngModelChange)="onEditDayChange()">
+                    <mat-option value="">-- Select Day --</mat-option>
+                    <mat-option *ngFor="let d of days; let i = index" [value]="d">
+                      <div class="day-option">
+                        <span class="day-name">{{ d }}</span>
+                        <span class="day-date" *ngIf="examDates[i]">{{ examDates[i] | date:'MMM dd' }}</span>
+                      </div>
+                    </mat-option>
+                  </mat-select>
+                </mat-form-field>
+              </div>
+              <span *ngIf="editingRow !== idx" class="display-value">{{ exam.DAY }}</span>
+            </td>
 
-  <!-- SLOT/TIME COLUMN (with edit interface) -->
-  <td>
-    <!-- EDITING MODE - Show dropdowns -->
-    <div *ngIf="isExamBeingEdited(exam)" class="edit-step-container">
-      <div class="step-label">
-        <span class="step-number" [class.disabled]="!editedExam.DAY">2</span>
-        <span class="step-text">Select Time</span>
-      </div>
-      <mat-form-field appearance="outline" class="edit-field">
-        <mat-label>Choose Time Slot</mat-label>
-        <mat-select 
-          [(ngModel)]="editedExam.SLOT"
-          (ngModelChange)="onEditSlotChange()"
-          [disabled]="!editedExam.DAY || availableSlots.length === 0">
-          <mat-option value="">-- Select Time --</mat-option>
-          <mat-option *ngFor="let s of availableSlots" [value]="s">
-            <div class="time-option">
-              <mat-icon class="time-icon">schedule</mat-icon>
-              <span>{{ s }}</span>
-            </div>
-          </mat-option>
-        </mat-select>
-        <mat-hint *ngIf="!editedExam.DAY">Select a day first</mat-hint>
-        <mat-hint *ngIf="editedExam.DAY && availableSlots.length === 0" class="warning-hint">
-          No available slots
-        </mat-hint>
-        <mat-hint *ngIf="editedExam.DAY && availableSlots.length > 0" class="success-hint">
-          {{ availableSlots.length }} slots available
-        </mat-hint>
-      </mat-form-field>
-    </div>
+            <!-- TIME -->
+            <td>
+              <div *ngIf="editingRow === idx" class="edit-step-container">
+                <div class="step-label">
+                  <span class="step-number" [class.disabled]="!editedExam.DAY">2</span>
+                  <span class="step-text">Select Time</span>
+                </div>
 
-    <!-- DISPLAY MODE - Show value -->
-    <span *ngIf="!isExamBeingEdited(exam)" class="display-value">{{ exam.SLOT }}</span>
-  </td>
+                <mat-form-field appearance="outline" class="edit-field">
+                  <mat-label>Choose Time Slot</mat-label>
+                  <mat-select 
+                    [(ngModel)]="editedExam.SLOT"
+                    (ngModelChange)="onEditSlotChange()"
+                    [disabled]="!editedExam.DAY || availableSlots.length === 0">
+                    <mat-option value="">-- Select Time --</mat-option>
+                    <mat-option *ngFor="let s of availableSlots" [value]="s">
+                      <div class="time-option">
+                        <mat-icon class="time-icon">schedule</mat-icon>
+                        <span>{{ s }}</span>
+                      </div>
+                    </mat-option>
+                  </mat-select>
 
-  <!-- ROOM COLUMN (with edit interface) -->
-  <td>
-    <!-- EDITING MODE - Show dropdowns -->
-    <div *ngIf="isExamBeingEdited(exam)" class="edit-step-container">
-      <div class="step-label">
-        <span class="step-number" [class.disabled]="!editedExam.SLOT">3</span>
-        <span class="step-text">Select Room</span>
-      </div>
-      <mat-form-field appearance="outline" class="edit-field">
-        <mat-label>Choose Room</mat-label>
-        <mat-select 
-          [(ngModel)]="editedExam.ROOM"
-          [disabled]="!editedExam.SLOT || availableRooms.length === 0">
-          <mat-option value="">-- Select Room --</mat-option>
-          <mat-option *ngFor="let r of availableRooms" [value]="r">
-            <div class="room-option">
-              <mat-icon class="room-icon">meeting_room</mat-icon>
-              <span>Room {{ r }}</span>
-            </div>
-          </mat-option>
-        </mat-select>
-        <mat-hint *ngIf="!editedExam.SLOT">Select a time slot first</mat-hint>
-        <mat-hint *ngIf="editedExam.SLOT && availableRooms.length === 0" class="warning-hint">
-          No available rooms
-        </mat-hint>
-        <mat-hint *ngIf="editedExam.SLOT && availableRooms.length > 0" class="success-hint">
-          {{ availableRooms.length }} rooms available
-        </mat-hint>
-      </mat-form-field>
-    </div>
+                  <mat-hint *ngIf="!editedExam.DAY">Select a day first</mat-hint>
+                  <mat-hint *ngIf="editedExam.DAY && availableSlots.length === 0" class="warning-hint">No available slots</mat-hint>
+                  <mat-hint *ngIf="editedExam.DAY && availableSlots.length > 0" class="success-hint">
+                    {{ availableSlots.length }} slots available
+                  </mat-hint>
+                </mat-form-field>
+              </div>
 
-    <!-- DISPLAY MODE - Show value -->
-    <span *ngIf="!isExamBeingEdited(exam)" class="display-value">{{ exam.ROOM }}</span>
-  </td>
+              <span *ngIf="editingRow !== idx" class="display-value">{{ getMergedTimeDisplay(exam) }}</span>
+            </td>
 
-  <!-- ACTIONS COLUMN -->
-  <td>
-    <!-- EDITING MODE - Show Save/Cancel buttons -->
-    <div *ngIf="isExamBeingEdited(exam)" class="action-buttons">
-      <button class="btn-icon btn-success" (click)="saveEdit()">✓</button>
-      <button class="btn-icon btn-danger" (click)="cancelEdit()">✗</button>
-    </div>
+            <!-- ROOM -->
+            <td>
+              <div *ngIf="editingRow === idx" class="edit-step-container">
+                <div class="step-label">
+                  <span class="step-number" [class.disabled]="!editedExam.SLOT">3</span>
+                  <span class="step-text">Select Room</span>
+                </div>
 
-    <!-- DISPLAY MODE - Show Edit button -->
-    <button *ngIf="!isExamBeingEdited(exam)" class="btn-icon" (click)="startEdit(idx)">✏️</button>
-  </td>
+                <mat-form-field appearance="outline" class="edit-field">
+                  <mat-label>Choose Room</mat-label>
+                  <mat-select 
+                    [(ngModel)]="editedExam.ROOM"
+                    [disabled]="!editedExam.SLOT || availableRooms.length === 0">
 
-</tr>
+                    <mat-option value="">-- Select Room --</mat-option>
 
+                    <mat-option *ngFor="let r of availableRooms" [value]="r">
+                      <div class="room-option">
+                        <mat-icon class="room-icon" [class.recommended]="getRoomRecommendation(editedExam, r)">
+                          {{ getRoomRecommendation(editedExam, r) ? 'star' : 'meeting_room' }}
+                        </mat-icon>
+                        <span [class.recommended-text]="getRoomRecommendation(editedExam, r)">Room {{ r }}</span>
+                        <span class="room-badge" *ngIf="getRoomRecommendation(editedExam, r)">Dept Match</span>
+                      </div>
+                    </mat-option>
+                  </mat-select>
+
+                  <mat-hint *ngIf="!editedExam.SLOT">Select a time slot first</mat-hint>
+                  <mat-hint *ngIf="editedExam.SLOT && availableRooms.length === 0" class="warning-hint">
+                    ⚠️ No available rooms for this slot
+                  </mat-hint>
+                  <mat-hint *ngIf="editedExam.SLOT && availableRooms.length > 0" class="success-hint">
+                    ✓ {{ availableRooms.length }} rooms available
+                    <span *ngIf="hasRecommendedRooms(editedExam)"> | ⭐ Department matches shown first</span>
+                  </mat-hint>
+                </mat-form-field>
+              </div>
+
+              <span *ngIf="editingRow !== idx" class="display-value">{{ exam.ROOM }}</span>
+            </td>
+
+            <!-- ACTIONS -->
+            <td>
+              <div *ngIf="editingRow === idx" class="action-buttons">
+                <button class="btn-icon btn-success" (click)="saveEdit()" title="Save changes">✓</button>
+                <button class="btn-icon btn-danger" (click)="cancelEdit()" title="Cancel editing">✗</button>
+              </div>
+
+              <button *ngIf="editingRow !== idx" 
+                class="btn-icon" 
+                (click)="startEdit(idx)"
+                title="Edit this exam">
+                ✏️
+              </button>
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>
 
     <div class="mt-3">
-     
-
-
-   <button 
-  (click)="openUnscheduledPanel()"
-  class="relative px-4 py-2 bg-yellow-500 text-white rounded hover:bg-yellow-600">
-  📋 Unscheduled Exams
-  <span *ngIf="getUnscheduledCount() > 0" 
-    class="absolute top-0 right-0 bg-red-600 text-white text-xs rounded-full w-6 h-6 flex items-center justify-center">
-    {{ getUnscheduledCount() }}
-  </span>
-</button>
+      <button 
+        (click)="openUnscheduledPanel()"
+        class="relative px-4 py-2 bg-yellow-500 text-white rounded hover:bg-yellow-600">
+        📋 Unscheduled Exams
+        <span *ngIf="getUnscheduledCount() > 0"
+          class="absolute top-0 right-0 bg-red-600 text-white text-xs rounded-full w-6 h-6 flex items-center justify-center">
+          {{ getUnscheduledCount() }}
+        </span>
+      </button>
+    </div>
 
   </div>
-    
+    <!-- CONFLICT PANEL -->
+<!-- CONFLICT PANEL -->
+<!-- CONFLICT PANEL -->
+<div *ngIf="showConflictPanel" class="conflict-overlay" (click)="showConflictPanel = false">
+  <div class="conflict-panel" (click)="$event.stopPropagation()">
+    <div class="conflict-header">
+      <h2>
+        <mat-icon>warning</mat-icon>
+        {{ currentStep === 'generate' ? 'Schedule Conflicts' : 'Proctor Conflicts' }}
+      </h2>
+      <button class="btn-close" (click)="showConflictPanel = false">✕</button>
+    </div>
+
+    <div class="conflict-content">
+      
+      <!-- ROOM CONFLICTS (Show in Generated Schedule view) -->
+      <div class="conflict-section critical" 
+           *ngIf="currentStep === 'generate' && conflictDetails.roomConflicts.length > 0">
+        <h3>
+          <mat-icon class="conflict-icon">meeting_room</mat-icon>
+          Room Conflicts ({{ conflictDetails.roomConflicts.length }})
+        </h3>
+        <p class="conflict-description critical-text">
+          🚨 CRITICAL: Same room assigned to multiple exams at the same time
+        </p>
+        
+        <div class="conflict-item" *ngFor="let conflict of conflictDetails.roomConflicts">
+          <div class="conflict-item-header">
+            <strong>Room {{ conflict.room }}</strong>
+            <span class="conflict-time">{{ conflict.day }} | {{ conflict.slot }}</span>
+          </div>
+          <div class="conflict-exams">
+            <div class="conflict-exam-card" *ngFor="let exam of conflict.exams">
+              <span class="exam-code">{{ exam.CODE }}</span>
+              <span class="exam-title">{{ exam.DESCRIPTIVE_TITLE }}</span>
+              <span class="exam-course">{{ exam.COURSE }}</span>
+              <span class="exam-instructor">{{ exam.INSTRUCTOR }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      
+
+      <!-- NO CONFLICTS -->
+      <div class="no-conflicts" *ngIf="getTotalConflicts() === 0">
+        <mat-icon class="success-icon">check_circle</mat-icon>
+        <h3>No Conflicts Found!</h3>
+        <p *ngIf="currentStep === 'generate'">
+          All exams are properly scheduled. No room conflicts detected.
+        </p>
+        <p *ngIf="currentStep === 'proctor'">
+          All proctors are properly assigned. No conflicts detected.
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
   </div>
 
 
@@ -743,7 +776,7 @@
     && roomTimeData.table[activeDay][room][slot]
 " class="cell-content">
                 <strong>{{ roomTimeData.table[activeDay][room][slot].code }}</strong>
-                <!-- <small>{{ roomTimeData.table[activeDay][room][slot].course }}</small> -->
+                <small>{{ roomTimeData.table[activeDay][room][slot].course }}</small>
                 <span class="year-level-badge-small">Yr {{ roomTimeData.table[activeDay][room][slot].yearLevel }}</span>
               </div>
               <span *ngIf="!(
@@ -851,8 +884,7 @@
   </div>
 
   <!-- GRID TABLE -->
-   <div class="table-wrapper">
-  <div class="table-scroll">
+  <div class="table-responsive">
     <table class="enhanced-grid-table">
       <thead>
         <tr>
@@ -882,10 +914,14 @@
               </td>
 
               <td *ngFor="let slot of timeSlots" class="exam-cell">
+                <!-- HAS EXAMS -->
                 <ng-container *ngIf="yearObj.slots[slot]?.length > 0">
                   <div 
                     *ngFor="let exam of yearObj.slots[slot]" 
                     class="enhanced-exam-card" 
+                    [class.multi-slot-start]="isFirstSlotOfMultiSlot(exam)"
+  [class.multi-slot-end]="isLastSlotOfMultiSlot(exam)"
+  [class.multi-slot]="exam.IS_MULTI_SLOT"
                     [style.background]="getDeptGradient(exam.DEPT || exam.dept)">
                     
                     <div class="exam-card-header">
@@ -893,9 +929,15 @@
                         <mat-icon class="subject-icon">book</mat-icon>
                         <div class="subject-info">
                           <strong class="subject-id">{{ exam.SUBJECT_ID || exam.subjectId }}</strong>
-                        </div>
-                      </div>
-                    </div>
+                          
+                          <!-- Multi-slot indicator -->
+        <span *ngIf="exam.IS_MULTI_SLOT" class="multi-slot-badge">
+          <mat-icon class="badge-icon">schedule</mat-icon>
+          {{ exam.TOTAL_SLOTS }} slots
+        </span>
+      </div>
+    </div>
+  </div>
 
                     <div class="exam-card-body">
                       <div class="exam-detail">
@@ -910,11 +952,19 @@
 
                     <div class="exam-card-actions">
                       <button class="btn-icon-sm" [title]="'Move ' + exam.title" (click)="showMoveOptions(getFullExam(exam, activeDay, slot), activeDay, slot)">📍</button>
-                      <button class="btn-icon-sm" [title]="'Remove ' + exam.title" (click)="removeExamByTitle(exam.title)">🗑️</button>
-                    </div>
+                  <!-- <button class="btn-icon-sm" [title]="'Remove ' + exam.title" (click)="removeExamByTitle(exam.title)">🗑️</button> -->
+                
+                <button *ngIf="!exam.IS_MULTI_SLOT || exam.SLOT_INDEX === 0"
+            class="btn-icon-sm" 
+            [title]="'Remove ' + exam.DESCRIPTIVE_TITLE" 
+            (click)="removeExamByCode(exam.CODE)">
+      🗑️
+    </button>
+                </div>
                   </div>
                 </ng-container>
 
+                <!-- EMPTY SLOT -->
                 <div *ngIf="!yearObj.slots[slot] || yearObj.slots[slot].length === 0" class="empty-slot">
                   <mat-icon class="empty-icon">event_available</mat-icon>
                 </div>
@@ -925,8 +975,6 @@
       </tbody>
     </table>
   </div>
-</div>
-
 
   <!-- ACTION BUTTONS -->
   
@@ -958,10 +1006,10 @@
       <!-- <button class="btnback" (click)="goToStep('coursegrid')">⬅ Back</button> -->
       
       <!-- BULK ACTION BUTTONS -->
-      <button class="btn btn-success" (click)="autoAssignAllProctors()">
+      <!-- <button class="btn btn-success" (click)="autoAssignAllProctors()">
         <mat-icon>auto_fix_high</mat-icon>
         Auto-Assign All Proctors
-      </button>
+      </button> -->
       
       <button class="btn btn-warning" (click)="resetAllProctors()">
         <mat-icon>refresh</mat-icon>
@@ -972,7 +1020,28 @@
         <mat-icon>download</mat-icon>
         Download CSV
       </button>
+
+      <button 
+      class="btn"
+      [class.btn-warning]="getTotalConflicts() > 0"
+      [class.btn-success]="getTotalConflicts() === 0"
+      (click)="showConflictPanel = true">
+      <mat-icon>{{ getTotalConflicts() > 0 ? 'warning' : 'check_circle' }}</mat-icon>
+      View Conflicts
+      <span class="badge" *ngIf="getTotalConflicts() > 0">{{ getTotalConflicts() }}</span>
+    </button>
+
+     <button class="btn btn-success" (click)="autoAssignAllProctors()">
+      <mat-icon>auto_fix_high</mat-icon>
+      Auto-Assign All Proctors
+    </button>
+
+
     </div>
+
+
+     
+    
   </div>
 
   <!-- Enhanced Summary with Legend -->
@@ -982,11 +1051,7 @@
         <mat-icon>assessment</mat-icon>
         Assignment Overview
       </h3>
-      <div class="legend-inline">
-        <span class="legend-badge same-subject">🎯 Same Subject</span>
-        <span class="legend-badge same-dept">🏛️ Same Dept</span>
-        <span class="legend-badge available">✓ Available</span>
-      </div>
+      
     </div>
 
     <div class="summary-stats">
@@ -1006,13 +1071,13 @@
         </div>
       </div>
       
-      <div class="stat-card warning">
+      <!-- <div class="stat-card warning">
         <mat-icon>warning</mat-icon>
         <div class="stat-content">
           <span class="stat-number">{{ conflictExams }}</span>
           <span class="stat-label">Conflicts (TBD)</span>
         </div>
-      </div>
+      </div> -->
       
       <div class="stat-card">
         <mat-icon>people</mat-icon>
@@ -1034,8 +1099,15 @@
         matInput 
         [(ngModel)]="proctorSearchQuery"
         (ngModelChange)="applyProctorFilters()"
-        placeholder="Search by code, room, instructor, day, subject, or department"
+        placeholder="Search by code, room, instructor, day, subject"
       />
+      
+      <mat-select 
+  [(ngModel)]="selectedProctorDept"
+  (selectionChange)="applyProctorFilters()">
+  <!-- options -->
+</mat-select>
+
       <button mat-icon-button matSuffix *ngIf="proctorSearchQuery" (click)="proctorSearchQuery=''; applyProctorFilters()">
         <mat-icon>close</mat-icon>
       </button>
@@ -1043,7 +1115,7 @@
   </div>
 
   <!-- Department & Subject Filters -->
-  <div class="filter-row">
+  <!-- <div class="filter-row">
     <div class="filter-group">
       <mat-form-field appearance="outline">
         <mat-label>🏛️ Filter by Program Department</mat-label>
@@ -1093,7 +1165,7 @@
       <mat-icon>clear_all</mat-icon>
       Clear Filters
     </button>
-  </div>
+  </div> -->
 
   <!-- Toggle Smart Suggestions -->
   <div class="filter-row">
@@ -1117,32 +1189,50 @@
     class="proctor-viewport"
     *ngIf="filteredProctorListEnhanced && filteredProctorListEnhanced.length > 0; else noData">
     
-   
-  <table class="enhanced-proctor-table">
-    <thead class="sticky-header">
-      <tr>
-        <th>Day</th>
-        <th>Time</th>
-        <th>Room</th>
-        <th>Code</th>
-        <th>Subject</th>
-        <th>Course</th>
-        <th>Program Dept</th>
-        <th>Instructor</th>
-        <th>Subject Dept</th>
-        <th>Assigned Proctor</th>
-        <th>Match</th>
-        <th>Status</th>
-      </tr>
-    </thead>
+    <table class="enhanced-proctor-table">
+      <!-- STICKY THEAD -->
+      <thead class="sticky-header">
+        <tr>
+          <th style="width: 80px; min-width: 80px; max-width: 80px;">Day</th>
+          <th style="width: 100px; min-width: 100px; max-width: 100px;">Time</th>
+          <th style="width: 80px; min-width: 80px; max-width: 80px;">Room</th>
+          <th style="width: 120px; min-width: 120px; max-width: 120px;">Code</th>
+          <th style="width: 150px; min-width: 150px; max-width: 150px;">Subject</th>
+          <th style="width: 100px; min-width: 100px; max-width: 100px;">Course</th>
+          <th style="width: 150px; min-width: 150px; max-width: 150px;">Program Dept</th>
+          <th style="width: 150px; min-width: 150px; max-width: 150px;">Instructor</th>
+          <th style="width: 100px; min-width: 100px; max-width: 100px;">Subject Dept</th>
+          <th style="width: 250px; min-width: 250px; max-width: 250px;">Assigned Proctor</th>
+          <th style="width: 80px; min-width: 80px; max-width: 80px;">Match</th>
+          <th style="width: 120px; min-width: 120px; max-width: 120px;">Status</th>
+        </tr>
+      </thead>
 
       <!-- SCROLLABLE TBODY -->
       <tbody>
-        <tr *cdkVirtualFor="let exam of filteredProctorListEnhanced; trackBy: trackByExamCode">
-          <td style="width: 80px; min-width: 80px; max-width: 80px;">{{ exam.DAY }}</td>
-          <td style="width: 100px; min-width: 100px; max-width: 100px;">{{ exam.SLOT }}</td>
+        <tr *cdkVirtualFor="let exam of filteredProctorListEnhanced; trackBy: trackByExamCode"
+         [class.conflict-row]="exam.HAS_PROCTOR_CONFLICT">
+
+         <td style="width: 80px;">
+    <mat-icon *ngIf="exam.HAS_PROCTOR_CONFLICT" 
+              class="conflict-indicator-small" 
+              title="Conflict">
+      warning
+    </mat-icon>
+    {{ exam.DAY }}
+  </td>
+          <!-- <td style="width: 80px; min-width: 80px; max-width: 80px;">{{ exam.DAY }}</td> -->
+          <td style="width: 100px; min-width: 100px; max-width: 100px;">{{ getMergedSlotForDisplay(exam) }}</td>
           <td style="width: 80px; min-width: 80px; max-width: 80px;"><strong>{{ exam.ROOM }}</strong></td>
-          <td style="width: 120px; min-width: 120px; max-width: 120px;"><strong>{{ exam.CODE }}</strong></td>
+
+          <td style="width: 120px; min-width: 120px; max-width: 120px;">
+  <strong>{{ exam.CODE }}</strong>
+  <span *ngIf="exam.SECTIONS_COUNT && exam.SECTIONS_COUNT > 1" 
+        class="section-badge"
+        [title]="'Sections: ' + exam.GROUPED_CODES?.join(', ')">
+    {{ exam.SECTIONS_COUNT }} sections
+  </span>
+</td>
           <td style="width: 150px; min-width: 150px; max-width: 150px;" class="truncate" [title]="exam.DESCRIPTIVE_TITLE">
             {{ exam.SUBJECT_ID }}
           </td>
@@ -1225,11 +1315,11 @@
 
           <!-- Status Badge -->
           <td style="width: 120px; min-width: 120px; max-width: 120px;">
-            <span *ngIf="!exam.HAS_CONFLICT && exam.PROCTOR && exam.PROCTOR !== 'TBD'" 
+            <span *ngIf="!exam.HAS_PROCTOR_CONFLICT && exam.PROCTOR && exam.PROCTOR !== 'TBD'" 
                   class="status-badge status-ok">
               ✓ Assigned
             </span>
-            <span *ngIf="exam.HAS_CONFLICT" class="status-badge status-conflict">
+            <span *ngIf="exam.HAS_PROCTOR_CONFLICT" class="status-badge status-conflict">
               ⚠ Conflict
             </span>
             <span *ngIf="!exam.PROCTOR || exam.PROCTOR === 'TBD'" 
@@ -1240,7 +1330,6 @@
         </tr>
       </tbody>
     </table>
-  
   </cdk-virtual-scroll-viewport>
 
   <!-- NO DATA TEMPLATE -->
@@ -1276,7 +1365,86 @@
     </div>
   </div>
 
+<div *ngIf="showConflictPanel" class="conflict-overlay" (click)="showConflictPanel = false">
+  <div class="conflict-panel" (click)="$event.stopPropagation()">
+    <div class="conflict-header">
+      <h2>
+        <mat-icon>warning</mat-icon>
+        {{ currentStep === 'generate' ? 'Schedule Conflicts' : 'Proctor Conflicts' }}
+      </h2>
+      <button class="btn-close" (click)="showConflictPanel = false">✕</button>
+    </div>
 
+    <div class="conflict-content">
+      
+      <!-- ROOM CONFLICTS (Show in Generated Schedule view) -->
+      <div class="conflict-section critical" 
+           *ngIf="currentStep === 'generate' && conflictDetails.roomConflicts.length > 0">
+        <h3>
+          <mat-icon class="conflict-icon">meeting_room</mat-icon>
+          Room Conflicts ({{ conflictDetails.roomConflicts.length }})
+        </h3>
+        <p class="conflict-description critical-text">
+          🚨 CRITICAL: Same room assigned to multiple exams at the same time
+        </p>
+        
+        <div class="conflict-item" *ngFor="let conflict of conflictDetails.roomConflicts">
+          <div class="conflict-item-header">
+            <strong>Room {{ conflict.room }}</strong>
+            <span class="conflict-time">{{ conflict.day }} | {{ conflict.slot }}</span>
+          </div>
+          <div class="conflict-exams">
+            <div class="conflict-exam-card" *ngFor="let exam of conflict.exams">
+              <span class="exam-code">{{ exam.CODE }}</span>
+              <span class="exam-title">{{ exam.DESCRIPTIVE_TITLE }}</span>
+              <span class="exam-course">{{ exam.COURSE }}</span>
+              <span class="exam-instructor">{{ exam.INSTRUCTOR }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- PROCTOR CONFLICTS (Show in Proctor view) -->
+      <div class="conflict-section" 
+           *ngIf="currentStep === 'proctor' && conflictDetails.proctorConflicts.length > 0">
+        <h3>
+          <mat-icon class="conflict-icon">person_off</mat-icon>
+          Proctor Conflicts ({{ conflictDetails.proctorConflicts.length }})
+        </h3>
+        <p class="conflict-description">
+          Same proctor assigned to multiple exams at the same time
+        </p>
+        
+        <div class="conflict-item" *ngFor="let conflict of conflictDetails.proctorConflicts">
+          <div class="conflict-item-header">
+            <strong>{{ conflict.proctor }}</strong>
+            <span class="conflict-time">{{ conflict.day }} | {{ conflict.slot }}</span>
+          </div>
+          <div class="conflict-exams">
+            <div class="conflict-exam-card" *ngFor="let exam of conflict.exams">
+              <span class="exam-code">{{ exam.CODE }}</span>
+              <span class="exam-title">{{ exam.DESCRIPTIVE_TITLE }}</span>
+              <span class="exam-room">Room {{ exam.ROOM }}</span>
+              <span class="exam-course">{{ exam.COURSE }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- NO CONFLICTS -->
+      <div class="no-conflicts" *ngIf="getTotalConflicts() === 0">
+        <mat-icon class="success-icon">check_circle</mat-icon>
+        <h3>No Conflicts Found!</h3>
+        <p *ngIf="currentStep === 'generate'">
+          All exams are properly scheduled. No room conflicts detected.
+        </p>
+        <p *ngIf="currentStep === 'proctor'">
+          All proctors are properly assigned. No conflicts detected.
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
    
 
 </div>

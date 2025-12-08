@@ -22,12 +22,14 @@ interface Exam {
   course: string;
   yearLevel: number;
   lec: number;
+  lab: number;
   oe: number;
   dept: string;
   deptCode: string;
   instructor: string;
-    DESCRIPTIVE_TITLE?: string;
-
+  instructorClassificationStatus?: string;
+  DESCRIPTIVE_TITLE?: string;
+  room?: string; // ← ADD THIS LINE
 }
 
 interface ScheduledExam {
@@ -45,6 +47,12 @@ interface ScheduledExam {
   ROOM: string;
   PROCTOR?: string; // NEW: Proctor field
   HAS_CONFLICT?: boolean; // NEW: Conflict indicator
+  IS_MULTI_SLOT?: boolean;
+  SLOT_INDEX?: number;
+  TOTAL_SLOTS?: number;
+  durationHours?: number;
+  HAS_ROOM_CONFLICT?: boolean;
+  HAS_PROCTOR_CONFLICT?: boolean;
 }
 
 interface ProctorAssignment {
@@ -98,9 +106,10 @@ interface Course {
 })
 export class SchedulerComponent implements OnInit {
   currentStep: 'import' | 'generate' | 'summary' | 'timetable' | 'coursegrid' | 'proctor' = 'import';
-  
+  SLOT_HOUR = 1.5; 
   rawCodes: any[] = [];
   exams: Exam[] = [];
+   UnenrolledExam: Exam[] = [];
   rooms: string[] = [];
   generatedSchedule: ScheduledExam[] = [];
   examDates: string[] = [''];
@@ -206,6 +215,26 @@ private allProctorsMap = new Map<string, string[]>();
 private _filteredProctorList: ScheduledExam[] = [];
 private processingCancelled = false;
 
+// Conflict detection
+conflictDetails: {
+  proctorConflicts: Array<{
+    proctor: string;
+    day: string;
+    slot: string;
+    exams: ScheduledExam[];
+  }>;
+  roomConflicts: Array<{
+    room: string;
+    day: string;
+    slot: string;
+    exams: ScheduledExam[];
+  }>;
+} = {
+  proctorConflicts: [],
+  roomConflicts: []
+};
+
+showConflictPanel: boolean = false;
 
 
   constructor(
@@ -368,7 +397,7 @@ get filteredSchedule(): ScheduledExam[] {
     return filtered;
   }
 
-get filteredCourseGrid(): CourseGrid[] {
+ get filteredCourseGrid(): CourseGrid[] {
   if (!this.courseGridData || !this.courseGridData.grid || !this.activeDay) return [];
 
   const dayGrid = this.courseGridData.grid[this.activeDay] || {};
@@ -426,7 +455,8 @@ get filteredCourseGrid(): CourseGrid[] {
   });
 }
 
- get filteredCourseGridNonEmpty(): CourseGrid[] {
+
+   get filteredCourseGridNonEmpty(): CourseGrid[] {
   // ✅ Apply course filter first
   let baseFiltered = this.filteredCourseGrid;
   
@@ -495,7 +525,6 @@ get filteredCourseGrid(): CourseGrid[] {
     } else {
       this.availableYearsForCourse = [];
       this.selectedYearFilter = null;
-      this
     }
   }
 
@@ -540,7 +569,7 @@ onGeneratedDeptChange() {
   // Get courses for this department
   if (this.selectedGeneratedDept) {
     const coursesInDept = this.generatedSchedule
-      .filter(e => e.DEPT === this.selectedGeneratedDept)
+      .filter(e => e.DEPT_SUB === this.selectedGeneratedDept)
       .map(e => e.COURSE);
     
     this.availableGeneratedCourses = Array.from(new Set(coursesInDept)).sort();
@@ -594,58 +623,7 @@ clearGeneratedFilters() {
   this.searchQuery = '';
   this.applyGeneratedFilters();
 }
-//  loadExamData() {
-//   if (!this.activeTerm) {
-//     this.global.swalAlertError('Please select a term/year first');
-//     return;
-//   }
 
-//   this.loadSwal();
-
-//   this.api.getCodeSummaryReport(this.activeTerm)
-//     .map((response: any) => response.json())
-//     .subscribe(
-//       res => {
-//         this.rawCodes = res.data;
-//         Swal.close();
-
-//         // PARSE EXAMS FROM API
-//         const parsedExams: Exam[] = this.rawCodes.map((obj: any) => ({
-//           code: obj.codeNo || '',
-//           version: obj.version || '',
-//           subjectId: obj.subjectId || '',
-//           title: obj.subjectTitle || '',
-//           course: (obj.course || '').trim(),
-//             yearLevel: obj.yearLevel !== undefined && obj.yearLevel !== null ? obj.yearLevel : 1,
-//           lec: parseInt(obj.lecUnits || 3),
-//           oe: parseInt(obj.labUnits || 0),
-//           dept: obj.dept || '',         // Subject's department (SECAP for CFED 1081)
-//   deptCode: obj.deptCode || '',  // Course's department (SACE for BSIT)
-//   instructor: obj.instructor || ''
-//         }));
-
-//         console.log ('api:', this.rawCodes)
-
-//         // 🔥 RESTRICT SAS: remove from scheduling list
-//         this.exams = parsedExams.filter(e => e.dept.toUpperCase() !== 'SAS');
-
-//         // Still get rooms
-//         this.rooms = this.getUniqueRooms(res.data);
-
-//         if (this.rooms.length === 0) {
-//           this.rooms = ['A', 'C', 'K', 'L', 'M', 'N'];
-//         }
-
-//         this.showToast('Success', `${this.exams.length} exams loaded (SAS filtered out)`);
-//       },
-//       err => {
-//         Swal.close();
-//         this.global.swalAlertError(err);
-//       }
-      
-//     );
-    
-// }
 
 
 loadExamData() {
@@ -662,8 +640,6 @@ loadExamData() {
       res => {
         this.rawCodes = res.data;
         Swal.close();
-
-        // PARSE EXAMS FROM API
         const parsedExams: Exam[] = this.rawCodes.map((obj: any) => ({
           code: obj.codeNo || '',
           version: obj.version || '',
@@ -672,17 +648,21 @@ loadExamData() {
           course: (obj.course || '').trim(),
           yearLevel: obj.yearLevel !== undefined && obj.yearLevel !== null ? obj.yearLevel : 1,
           lec: parseInt(obj.lecUnits || 3),
-          oe: parseInt(obj.labUnits || 0),
+          lab: parseInt(obj.labUnits || 0),
+          oe: parseInt(obj.oe || 0),
           dept: obj.dept || '',
           deptCode: obj.deptCode || '',
-          instructor: obj.instructor || ''
+          instructor: obj.instructor || '',
+          room: obj.roomNumber || obj.ROOM_NUMBER || obj.ROOM || '' // ← ADD THIS LINE
         }));
 
         console.log('📋 api:', this.rawCodes);
 
         // 🔥 RESTRICT SAS: remove from scheduling list
-        this.exams = parsedExams.filter(e => e.dept.toUpperCase() !== 'SAS');
-
+         this.UnenrolledExam = parsedExams.filter(e =>  e.oe === 0);
+        this.exams = parsedExams.filter(e => e.dept.toUpperCase() !== 'SAS' && e.oe > 0);
+         
+        
         // Still get rooms
         this.rooms = this.getUniqueRooms(res.data);
 
@@ -690,8 +670,8 @@ loadExamData() {
           this.rooms = ['A', 'C', 'K', 'L', 'M', 'N'];
         }
 
-        this.showToast('Success', `${this.exams.length} exams loaded (SAS filtered out)`);
-        //this.showToast('Success', `${this.exams.length} exams loaded (SAS filtered out)`);
+        this.showToast('Success', `${this.exams.length} exams loaded  `);
+       
 
         
         // ✅ FIX: Force change detection immediately
@@ -761,81 +741,345 @@ loadExamData() {
     return false;
   }
 
-  assignRoomByDepartment(exam: Exam, usedRoomsSet: Set<string>, roomsList: string[]): string | null {
-    const deptCode = exam.dept ? exam.deptCode.toUpperCase() : '';
-    const course = exam.course ? exam.course.toUpperCase() : '';
+  // assignRoomByDepartment(exam: Exam, usedRoomsSet: Set<string>, roomsList: string[]): string | null {
+  //   const deptCode = exam.dept ? exam.deptCode.toUpperCase() : '';
+  //   const course = exam.course ? exam.course.toUpperCase() : '';
 
-    let preferredPrefixes: string[] = [];
+  //   let preferredPrefixes: string[] = [];
 
-    if (deptCode === 'SABH' || deptCode === 'SECAP') {
-      preferredPrefixes = ['A'];
-    } else if (course.startsWith('BSA')) {
-      preferredPrefixes = ['C', 'K'];
-    } else if (deptCode === 'SACE') {
-      preferredPrefixes = ['N', 'K'];
-    } else if (deptCode === 'SHAS') {
-      preferredPrefixes = ['M', 'L'];
-    }
+  //   if (deptCode === 'SABH' || deptCode === 'SECAP') {
+  //     preferredPrefixes = ['A'];
+  //   } else if (course.startsWith('BSA')) {
+  //     preferredPrefixes = ['C', 'K'];
+  //   } else if (deptCode === 'SACE') {
+  //     preferredPrefixes = ['N', 'K'];
+  //   } else if (deptCode === 'SHAS') {
+  //     preferredPrefixes = ['M', 'L'];
+  //   }
 
-    let availableRoom = roomsList.find(r =>
-        r.includes('-') &&            
-      preferredPrefixes.some(prefix => r.startsWith(prefix)) &&
-      !usedRoomsSet.has(r)
-    );
+  //   let availableRoom = roomsList.find(r =>
+  //       r.includes('-') &&            
+  //     preferredPrefixes.some(prefix => r.startsWith(prefix)) &&
+  //     !usedRoomsSet.has(r)
+  //   );
 
-    if (!availableRoom) {
-      availableRoom = roomsList.find(r => 
-        r.includes('-') &&  
-        !usedRoomsSet.has(r));
-    }
+  //   if (!availableRoom) {
+  //     availableRoom = roomsList.find(r => 
+  //       r.includes('-') &&  
+  //       !usedRoomsSet.has(r));
+  //   }
 
     
 
-    return availableRoom || null;
+  //   return availableRoom || 'TBD';
+  // }
+
+assignRoomByDepartment(exam: Exam, usedRoomsSet: Set<string>, roomsList: string[]): string | null {
+  const code = exam.code || '???';
+  
+  console.log(`\n🔍 Assigning room for ${code}:`);
+  console.log(`   Original room from ERP: "${exam.room}"`);
+  console.log(`   Department: ${exam.deptCode}`);
+  console.log(`   Available rooms in slot: ${roomsList.length - usedRoomsSet.size}/${roomsList.length}`);
+  
+  // ========================================
+  // TIER 1: Try original room from ERP
+  // ========================================
+  const originalRoom = exam.room ? exam.room.trim() : '';
+  
+  if (originalRoom) {
+    const isRestricted = this.restrictedRooms.includes(originalRoom);
+    const isInRoomsList = roomsList.includes(originalRoom);
+    const isOccupied = usedRoomsSet.has(originalRoom);
+    
+    console.log(`   📍 Tier 1 - Original Room Check:`);
+    console.log(`      Room: ${originalRoom}`);
+    console.log(`      ✓ Restricted? ${isRestricted ? '❌ YES' : '✅ NO'}`);
+    console.log(`      ✓ In available list? ${isInRoomsList ? '✅ YES' : '❌ NO'}`);
+    console.log(`      ✓ Already occupied? ${isOccupied ? '❌ YES' : '✅ NO'}`);
+    
+    // ✅ Original room is available - USE IT
+    if (!isRestricted && isInRoomsList && !isOccupied) {
+      console.log(`   ✅ TIER 1 SUCCESS: Using original room ${originalRoom}`);
+      return originalRoom;
+    } else {
+      // ❌ Can't use original - log reason
+      if (isRestricted) {
+        console.log(`   ❌ TIER 1 FAILED: Original room ${originalRoom} is RESTRICTED (lab/special room)`);
+      } else if (!isInRoomsList) {
+        console.log(`   ❌ TIER 1 FAILED: Original room ${originalRoom} NOT in master room list`);
+        console.log(`      Master list has: ${roomsList.slice(0, 10).join(', ')}...`);
+      } else if (isOccupied) {
+        console.log(`   ❌ TIER 1 FAILED: Original room ${originalRoom} is OCCUPIED by another exam in this slot`);
+      }
+    }
+  } else {
+    console.log(`   ⚠️ TIER 1 SKIPPED: No original room data from ERP`);
+  }
+  
+  // ========================================
+  // TIER 2: Try same building as original
+  // ========================================
+  if (originalRoom && !this.restrictedRooms.includes(originalRoom)) {
+    const buildingPrefix = originalRoom.split('-')[0]; // e.g., "A" from "A-216"
+    
+    console.log(`   📍 Tier 2 - Same Building Check:`);
+    console.log(`      Looking for rooms in building: ${buildingPrefix}`);
+    
+    const sameBuildingRooms = roomsList.filter(r => 
+      r.startsWith(buildingPrefix) && !usedRoomsSet.has(r)
+    );
+    
+    console.log(`      Found ${sameBuildingRooms.length} available rooms in building ${buildingPrefix}`);
+    
+    if (sameBuildingRooms.length > 0) {
+      const sameBuildingRoom = sameBuildingRooms[0];
+      console.log(`   ✅ TIER 2 SUCCESS: Using same building ${sameBuildingRoom} (original: ${originalRoom})`);
+      return sameBuildingRoom;
+    } else {
+      console.log(`   ❌ TIER 2 FAILED: All rooms in building ${buildingPrefix} are occupied`);
+    }
+  }
+  
+  // ========================================
+  // TIER 3: Department preference
+  // ========================================
+  const deptCode = exam.deptCode ? exam.deptCode.toUpperCase() : '';
+  const course = exam.course ? exam.course.toUpperCase() : '';
+  
+  console.log(`   📍 Tier 3 - Department Preference:`);
+  console.log(`      Department: ${deptCode}`);
+  console.log(`      Course: ${course}`);
+  
+  let preferredPrefixes: string[] = [];
+  if (deptCode === 'SABH') preferredPrefixes = ['A'];
+  else if (deptCode === 'SECAP') preferredPrefixes = ['N', 'M', 'A', 'L', 'C', 'K'];
+  else if (course.startsWith('BSA')) preferredPrefixes = ['C', 'K'];
+  else if (deptCode === 'SACE') preferredPrefixes = ['N', 'K'];
+  else if (deptCode === 'SHAS') preferredPrefixes = ['M', 'L', 'N'];
+
+  if (preferredPrefixes.length > 0) {
+    console.log(`      Preferred buildings: ${preferredPrefixes.join(', ')}`);
+    
+    const deptRooms = roomsList.filter(r => 
+      preferredPrefixes.some(p => r.startsWith(p)) &&
+      !usedRoomsSet.has(r)
+    );
+    
+    console.log(`      Found ${deptRooms.length} available department rooms`);
+    
+    if (deptRooms.length > 0) {
+      const deptRoom = deptRooms[0];
+      console.log(`   ✅ TIER 3 SUCCESS: Using department room ${deptRoom}`);
+      return deptRoom;
+    } else {
+      console.log(`   ❌ TIER 3 FAILED: All ${deptCode} department rooms occupied`);
+    }
+  } else {
+    console.log(`   ⚠️ TIER 3 SKIPPED: No department preference defined for ${deptCode}`);
+  }
+  
+  // ========================================
+  // TIER 4: ANY available room (fallback)
+  // ========================================
+  console.log(`   📍 Tier 4 - Any Available Room:`);
+  
+  const availableRooms = roomsList.filter(r => !usedRoomsSet.has(r));
+  console.log(`      ${availableRooms.length} rooms available`);
+  
+  if (availableRooms.length > 0) {
+    const anyRoom = availableRooms[0];
+    console.log(`   ✅ TIER 4 SUCCESS: Using fallback room ${anyRoom}`);
+    return anyRoom;
+  }
+  
+  // ========================================
+  // NO ROOMS AVAILABLE
+  // ========================================
+  console.error(`   ❌ ALL TIERS FAILED: NO ROOMS AVAILABLE`);
+  console.error(`      Total rooms: ${roomsList.length}`);
+  console.error(`      Occupied: ${usedRoomsSet.size}`);
+  console.error(`      Available: ${roomsList.length - usedRoomsSet.size}`);
+  
+  return 'TBD';
+}
+
+// Add this method to filter available rooms based on department preferences
+// Add this method to filter available rooms based on department preferences
+getAvailableRoomsForExam(exam: ScheduledExam, day: string, slot: string): string[] {
+  if (!day || !slot) return [];
+
+  const deptCode = exam.DEPT ? exam.DEPT.toUpperCase() : '';
+  const course = exam.COURSE ? exam.COURSE.toUpperCase() : '';
+
+
+  // Define department-based room prefixes
+  let preferredPrefixes: string[] = [];
+  if (deptCode === 'SABH') {
+    preferredPrefixes = ['A'];
+  } else if (deptCode === 'SECAP') {
+    preferredPrefixes = ['N', 'M', 'A', 'L', 'C', 'K'];
+  } else if (course.startsWith('BSA')) {
+    preferredPrefixes = ['C', 'K'];
+  } else if (deptCode === 'SACE') {
+    preferredPrefixes = ['N', 'K'];
+  } else if (deptCode === 'SHAS') {
+    preferredPrefixes = ['M', 'L', 'N'];
   }
 
+  // Get all rooms for this day/slot that aren't already assigned
+  const usedRoomsForSlot = new Set<string>();
+  this.generatedSchedule.forEach(e => {
+    if (e.DAY === day && e.SLOT === slot && e.ROOM && e.ROOM !== 'TBD') {
+      // Don't mark current exam's room as used (allow keeping same room)
+      if (e.CODE !== exam.CODE) {
+        usedRoomsForSlot.add(e.ROOM);
+      }
+    }
+  });
 
- getFreeRoomForSlot(exam: Exam, day: string, slot: string, roomsList: string[]): string {
-  const slotKey = `${day}_${slot}`;
+  // Get all available rooms from your rooms list
+  const allRooms = this.rooms || []; // Adjust based on your rooms array name
 
-  if (!this.usedRoomsPerSlot[slotKey]) {
-    this.usedRoomsPerSlot[slotKey] = new Set<string>();
+  // Filter rooms: not used AND match department preferences (if any)
+  let availableRooms = allRooms.filter(room => !usedRoomsForSlot.has(room));
+
+  // If department has preferred prefixes, prioritize those rooms
+  if (preferredPrefixes.length > 0) {
+    const preferredRooms = availableRooms.filter(room =>
+      preferredPrefixes.some(prefix => room.startsWith(prefix))
+    );
+
+    // If preferred rooms exist, show them first
+    if (preferredRooms.length > 0) {
+      // Show preferred rooms first, then other available rooms
+      const otherRooms = availableRooms.filter(room =>
+        !preferredPrefixes.some(prefix => room.startsWith(prefix))
+      );
+      return [...preferredRooms, ...otherRooms];
+    }
   }
 
-  const roomsAlreadyUsed = this.usedRoomsPerSlot[slotKey];
-  const room = this.assignRoomByDepartment(exam, roomsAlreadyUsed, roomsList) || '';
+  return availableRooms;
+}
 
-  // Mark room as used for this slot
-  if (room) roomsAlreadyUsed.add(room);
+// Update your onEditSlotChange method to use the new logic
+onEditSlotChange(): void {
+  if (!this.editedExam || !this.editedExam.DAY || !this.editedExam.SLOT) {
+    this.availableRooms = [];
+    return;
+  }
 
+  // Use the new department-aware room filtering
+  this.availableRooms = this.getAvailableRoomsForExam(
+    this.editedExam,
+    this.editedExam.DAY,
+    this.editedExam.SLOT
+  );
+
+  // Clear room selection if current room is no longer available
+  if (this.editedExam.ROOM && !this.availableRooms.includes(this.editedExam.ROOM)) {
+    this.editedExam.ROOM = '';
+  }
+}
+
+// Optional: Add a method to show room recommendations in the UI
+getRoomRecommendation(exam: ScheduledExam, room: string): string {
+  const deptCode = exam.DEPT ? exam.DEPT.toUpperCase() : '';
+  const course = exam.COURSE ? exam.COURSE.toUpperCase() : '';
+
+  let preferredPrefixes: string[] = [];
+  if (deptCode === 'SABH') preferredPrefixes = ['A'];
+  else if (deptCode === 'SECAP') preferredPrefixes = ['N', 'M', 'A', 'L', 'C', 'K'];
+  else if (course.startsWith('BSA')) preferredPrefixes = ['C', 'K'];
+  else if (deptCode === 'SACE') preferredPrefixes = ['N', 'K'];
+  else if (deptCode === 'SHAS') preferredPrefixes = ['M', 'L', 'N'];
+
+  if (preferredPrefixes.length > 0 && preferredPrefixes.some(p => room.startsWith(p))) {
+    return '⭐ Recommended for ' + deptCode;
+  }
+  return '';
+}
+
+hasRecommendedRooms(exam: ScheduledExam): boolean {
+  if (!this.availableRooms || this.availableRooms.length === 0) return false;
+  
+  return this.availableRooms.some(room => 
+    this.getRoomRecommendation(exam, room) !== ''
+  );
+}
+
+//  getFreeRoomForSlot(exam: Exam, day: string, slot: string, roomsList: string[]): string {
+//   const slotKey = `${day}_${slot}`;
+
+//   if (!this.usedRoomsPerSlot[slotKey]) {
+//     this.usedRoomsPerSlot[slotKey] = new Set<string>();
+//   }
+
+//   const roomsAlreadyUsed = this.usedRoomsPerSlot[slotKey];
+//   const room = this.assignRoomByDepartment(exam, roomsAlreadyUsed, roomsList) || '';
+
+//   // Mark room as used for this slot
+//   if (room) roomsAlreadyUsed.add(room);
+
+//   return room;
+// }
+
+getFreeRoomForSlot(exam: Exam, day: string, slot: string, roomsList: string[]): string {
+  const key = `${day}_${slot}`;
+  if (!this.usedRoomsPerSlot[key]) this.usedRoomsPerSlot[key] = new Set();
+  const room = this.assignRoomByDepartment(exam, this.usedRoomsPerSlot[key], roomsList);
+  if (room !== 'TBD') this.usedRoomsPerSlot[key].add(room);
   return room;
 }
 
 
+// getFreeRoomForMultiSlot(exam: Exam, day: string, slots: string[], roomsList: string[]): string {
+//   const usedRoomsPerThisMultiSlot = new Set<string>();
+  
+//   // Check which rooms are used in ANY of the slots
+//   for (const slot of slots) {
+//     const key = `${day}_${slot}`;
+//     if (!this.usedRoomsPerSlot[key]) {
+//       this.usedRoomsPerSlot[key] = new Set();
+//     }
+//     this.usedRoomsPerSlot[key].forEach(room => usedRoomsPerThisMultiSlot.add(room));
+//   }
+
+//   // Find a room that's free in ALL slots
+//   let assignedRoom = this.assignRoomByDepartment(exam, usedRoomsPerThisMultiSlot, roomsList) || '';
+
+//   // Mark this room as used for ALL slots
+//   if (assignedRoom) {
+//     for (const slot of slots) {
+//       const key = `${day}_${slot}`;
+//       if (!this.usedRoomsPerSlot[key]) {
+//         this.usedRoomsPerSlot[key] = new Set();
+//       }
+//       this.usedRoomsPerSlot[key].add(assignedRoom);
+//     }
+//   }
+
+//   return assignedRoom;
+// }
 
 getFreeRoomForMultiSlot(exam: Exam, day: string, slots: string[], roomsList: string[]): string {
   const usedRoomsPerThisMultiSlot = new Set<string>();
   
-  // Check which rooms are used in ANY of the slots
+  // Collect all rooms used in any of the slots
   for (const slot of slots) {
     const key = `${day}_${slot}`;
-    if (!this.usedRoomsPerSlot[key]) {
-      this.usedRoomsPerSlot[key] = new Set();
-    }
-    this.usedRoomsPerSlot[key].forEach(room => usedRoomsPerThisMultiSlot.add(room));
+    if (!this.usedRoomsPerSlot[key]) this.usedRoomsPerSlot[key] = new Set();
+    this.usedRoomsPerSlot[key].forEach(r => usedRoomsPerThisMultiSlot.add(r));
   }
 
-  // Find a room that's free in ALL slots
-  let assignedRoom = this.assignRoomByDepartment(exam, usedRoomsPerThisMultiSlot, roomsList) || '';
+  // Assign a room based on department rules
+  const assignedRoom = this.assignRoomByDepartment(exam, usedRoomsPerThisMultiSlot, roomsList);
 
-  // Mark this room as used for ALL slots
-  if (assignedRoom) {
+  // Mark this room as used in all slots
+  if (assignedRoom !== 'TBD') {
     for (const slot of slots) {
-      const key = `${day}_${slot}`;
-      if (!this.usedRoomsPerSlot[key]) {
-        this.usedRoomsPerSlot[key] = new Set();
-      }
-      this.usedRoomsPerSlot[key].add(assignedRoom);
+      this.usedRoomsPerSlot[`${day}_${slot}`].add(assignedRoom);
     }
   }
 
@@ -843,55 +1087,230 @@ getFreeRoomForMultiSlot(exam: Exam, day: string, slots: string[], roomsList: str
 }
 
 
-
   // NEW: Detect proctor conflicts
-  detectProctorConflicts() {
-    this.conflictingExams = [];
-    this.availableProctors.clear();
+  // detectProctorConflicts() {
+  //   this.conflictingExams = [];
+  //   this.availableProctors.clear();
 
-    // Group exams by day and slot
-    const examsByDaySlot: { [key: string]: ScheduledExam[] } = {};
+  //   // Group exams by day and slot
+  //   const examsByDaySlot: { [key: string]: ScheduledExam[] } = {};
     
-    this.generatedSchedule.forEach(exam => {
-      const key = `${exam.DAY}|${exam.SLOT}`;
-      if (!examsByDaySlot[key]) {
-        examsByDaySlot[key] = [];
-      }
-      examsByDaySlot[key].push(exam);
-    });
+  //   this.generatedSchedule.forEach(exam => {
+  //     const key = `${exam.DAY}|${exam.SLOT}`;
+  //     if (!examsByDaySlot[key]) {
+  //       examsByDaySlot[key] = [];
+  //     }
+  //     examsByDaySlot[key].push(exam);
+  //   });
 
-    // Check for conflicts (instructor teaching multiple classes at same time)
-    Object.values(examsByDaySlot).forEach(examsInSlot => {
-      const instructorCount: { [instructor: string]: number } = {};
+  //   // Check for conflicts (instructor teaching multiple classes at same time)
+  //   Object.values(examsByDaySlot).forEach(examsInSlot => {
+  //     const instructorCount: { [instructor: string]: number } = {};
       
-      examsInSlot.forEach(exam => {
-        const instructor = exam.INSTRUCTOR.toUpperCase().trim();
-        instructorCount[instructor] = (instructorCount[instructor] || 0) + 1;
-      });
+  //     examsInSlot.forEach(exam => {
+  //       const instructor = exam.INSTRUCTOR.toUpperCase().trim();
+  //       instructorCount[instructor] = (instructorCount[instructor] || 0) + 1;
+  //     });
 
-      // Mark exams with conflicts
-      examsInSlot.forEach(exam => {
-        const instructor = exam.INSTRUCTOR.toUpperCase().trim();
-        if (instructorCount[instructor] > 1) {
-          exam.HAS_CONFLICT = true;
-          this.conflictingExams.push(exam);
+  //     // Mark exams with conflicts
+  //     examsInSlot.forEach(exam => {
+  //       const instructor = exam.INSTRUCTOR.toUpperCase().trim();
+  //       if (instructorCount[instructor] > 1) {
+  //         exam.HAS_CONFLICT = true;
+  //         this.conflictingExams.push(exam);
           
-          // Find available substitute proctors
-          this.findAvailableProctors(exam);
-        } else {
-          exam.HAS_CONFLICT = false;
+  //         // Find available substitute proctors
+  //         this.findAvailableProctors(exam);
+  //       } else {
+  //         exam.HAS_CONFLICT = false;
+  //       }
+  //     });
+  //   });
+
+  //   if (this.conflictingExams.length > 0) {
+  //     this.showToast(
+  //       'Proctor Conflicts Detected',
+  //       `${this.conflictingExams.length} exams have proctor conflicts. Please assign substitute proctors.`,
+  //       'warning'
+  //     );
+  //   }
+  // }
+// NEW: Detect only PROCTOR conflicts (for Proctor Assignment view)
+detectProctorConflicts() {
+  console.log('🔍 Detecting proctor conflicts...');
+  
+  // Reset
+  this.conflictingExams = [];
+    this.conflictDetails.proctorConflicts = [];
+
+  this.availableProctors.clear();
+    this.generatedSchedule.forEach(exam => exam.HAS_PROCTOR_CONFLICT = false);
+
+  // Reset only proctor conflicts
+  this.conflictDetails.proctorConflicts = [];
+
+  // Group exams by day and slot
+  const examsByDaySlot: { [key: string]: ScheduledExam[] } = {};
+  
+  this.generatedSchedule.forEach(exam => {
+    const key = `${exam.DAY}|${exam.SLOT}`;
+    if (!examsByDaySlot[key]) {
+      examsByDaySlot[key] = [];
+    }
+    examsByDaySlot[key].push(exam);
+  });
+
+  let totalProctorConflicts = 0;
+
+  // Check ONLY for PROCTOR conflicts
+  Object.entries(examsByDaySlot).forEach(([key, examsInSlot]) => {
+    const [day, slot] = key.split('|');
+    
+    const proctorCount: { [proctor: string]: ScheduledExam[] } = {};
+    examsInSlot.forEach(exam => {
+      if (exam.PROCTOR && exam.PROCTOR !== 'TBD') {
+        const proctor = exam.PROCTOR.toUpperCase().trim();
+        if (!proctorCount[proctor]) {
+          proctorCount[proctor] = [];
         }
-      });
+        proctorCount[proctor].push(exam);
+      }
     });
 
-    if (this.conflictingExams.length > 0) {
-      this.showToast(
-        'Proctor Conflicts Detected',
-        `${this.conflictingExams.length} exams have proctor conflicts. Please assign substitute proctors.`,
-        'warning'
-      );
-    }
+    Object.entries(proctorCount).forEach(([proctor, exams]) => {
+      if (exams.length > 1) {
+        totalProctorConflicts++;
+        this.conflictDetails.proctorConflicts.push({
+          proctor,
+          day,
+          slot,
+          exams
+        });
+        
+        exams.forEach(exam => {
+          exam.HAS_PROCTOR_CONFLICT = true;
+          if (!this.conflictingExams.includes(exam)) {
+            this.conflictingExams.push(exam);
+          }
+        });
+        
+        console.warn(`⚠️ Proctor conflict: ${proctor} assigned to ${exams.length} exams at ${day} ${slot}`);
+      }
+    });
+  });
+  console.log(`Proctor Conflicts: ${this.conflictingExams.length}`);
+
+  console.log(`\n📊 Proctor Conflicts: ${totalProctorConflicts}`);
+
+  if (totalProctorConflicts > 0) {
+    this.showToast(
+      'Proctor Conflicts Detected',
+      `${totalProctorConflicts} proctor conflict(s) found.`,
+      'warning'
+    );
   }
+}
+// NEW: Detect only ROOM conflicts (for Generated Schedule view)
+detectScheduleConflicts() {
+  console.log('🔍 Detecting schedule conflicts (rooms + TBD)...');
+  
+  // Reset conflicts for generate view
+  this.conflictDetails.roomConflicts = [];
+
+  // Clear HAS_CONFLICT flag first
+  this.generatedSchedule.forEach(exam => {
+    exam.HAS_ROOM_CONFLICT = false;
+  });
+
+  // Group exams by day and slot
+  const examsByDaySlot: { [key: string]: ScheduledExam[] } = {};
+  
+  this.generatedSchedule.forEach(exam => {
+    const key = `${exam.DAY}|${exam.SLOT}`;
+    if (!examsByDaySlot[key]) {
+      examsByDaySlot[key] = [];
+    }
+    examsByDaySlot[key].push(exam);
+  });
+
+  let totalRoomConflicts = 0;
+  let totalTBDRooms = 0;
+
+  // Check for ROOM conflicts (same room, same time)
+  Object.entries(examsByDaySlot).forEach(([key, examsInSlot]) => {
+    const [day, slot] = key.split('|');
+    
+    const roomCount: { [room: string]: ScheduledExam[] } = {};
+    examsInSlot.forEach(exam => {
+      const room = exam.ROOM.toUpperCase().trim();
+      if (room && room !== 'TBD' && room !== 'PLEASE ASSIGN ROOM') {
+        if (!roomCount[room]) {
+          roomCount[room] = [];
+        }
+        roomCount[room].push(exam);
+      }
+    });
+
+    // Mark room conflicts
+    Object.entries(roomCount).forEach(([room, exams]) => {
+      if (exams.length > 1) {
+        totalRoomConflicts++;
+        this.conflictDetails.roomConflicts.push({
+          room,
+          day,
+          slot,
+          exams
+        });
+        
+        exams.forEach(exam => {
+          exam.HAS_ROOM_CONFLICT = true;
+        });
+        
+        console.error(`🚨 ROOM CONFLICT: Room ${room} assigned to ${exams.length} exams at ${day} ${slot}`);
+      }
+    });
+  });
+
+  // Check for TBD/missing rooms
+  this.generatedSchedule.forEach(exam => {
+    const room = exam.ROOM.toUpperCase().trim();
+    if (!room || room === 'TBD' || room === 'PLEASE ASSIGN ROOM') {
+      exam.HAS_ROOM_CONFLICT = true;
+      totalTBDRooms++;
+    }
+  });
+
+  console.log(`\n📊 Schedule Conflicts:`);
+  console.log(`  - Room Conflicts: ${totalRoomConflicts}`);
+  console.log(`  - TBD/Missing Rooms: ${totalTBDRooms}`);
+
+  if (totalRoomConflicts > 0) {
+    this.showToast(
+      'Room Conflicts Detected',
+      `${totalRoomConflicts} room conflict(s) found. Same room assigned to multiple exams.`,
+      'warning'
+    );
+  }
+
+  if (totalTBDRooms > 0) {
+    this.showToast(
+      'Missing Rooms',
+      `${totalTBDRooms} exam(s) need room assignment.`,
+      'warning'
+    );
+  }
+}
+
+
+getTotalConflicts(): number {
+  // Show only relevant conflicts based on current view
+  if (this.currentStep === 'generate') {
+    return this.conflictDetails.roomConflicts.length;
+  } else if (this.currentStep === 'proctor') {
+    return this.conflictDetails.proctorConflicts.length;
+  }
+  return 0;
+}
 
 
  
@@ -1295,42 +1714,76 @@ isExamBeingEdited(exam: ScheduledExam): boolean {
 }
 
 
+// startEdit(displayIndex: number) {
+//   console.log('=== startEdit called ===');
+//   console.log('Display index:', displayIndex);
+
+//   // Get exam from filtered list (what user sees)
+//   const examToEdit = this.filteredSchedule[displayIndex];
+
+//   if (!examToEdit) {
+//     console.error('❌ Exam not found at display index:', displayIndex);
+//     return;
+//   }
+
+//   const examKey = this.getExamKey(examToEdit);
+//   console.log('🔑 Exam key:', examKey);
+//   console.log('📋 Exam to edit:', examToEdit);
+
+//   // Find in original schedule for reference
+//   const originalIndex = this.generatedSchedule.findIndex(
+//     e => this.getExamKey(e) === examKey
+//   );
+
+//   if (originalIndex === -1) {
+//     console.error('❌ Exam not found in generatedSchedule');
+//     return;
+//   }
+
+//   console.log('✅ Found at real index:', originalIndex);
+
+//   // Store the KEY (not index) to track what's being edited
+//   this.editingExamKey = examKey;
+
+//   // Create a clean copy for editing
+//   this.editedExam = JSON.parse(JSON.stringify(examToEdit));
+
+//   console.log('✏️ Edit mode started for:', this.editingExamKey);
+//   console.log('Exam data:', this.editedExam);
+
+//   // Load available options
+//   this.availableSlots = [];
+//   this.availableRooms = [];
+//   this.onEditDayChange();
+
+//   if (this.editedExam.DAY && this.editedExam.SLOT) {
+//     this.onEditSlotChange();
+//   }
+// }
+
+
 startEdit(displayIndex: number) {
   console.log('=== startEdit called ===');
   console.log('Display index:', displayIndex);
 
-  // Get exam from filtered list (what user sees)
-  const examToEdit = this.filteredSchedule[displayIndex];
+  // Get exam from DISPLAYED list (already filtered for first slots only)
+  const examToEdit = this.displayedSchedule[displayIndex];
 
   if (!examToEdit) {
     console.error('❌ Exam not found at display index:', displayIndex);
     return;
   }
 
-  const examKey = this.getExamKey(examToEdit);
-  console.log('🔑 Exam key:', examKey);
   console.log('📋 Exam to edit:', examToEdit);
 
-  // Find in original schedule for reference
-  const originalIndex = this.generatedSchedule.findIndex(
-    e => this.getExamKey(e) === examKey
-  );
-
-  if (originalIndex === -1) {
-    console.error('❌ Exam not found in generatedSchedule');
-    return;
-  }
-
-  console.log('✅ Found at real index:', originalIndex);
-
-  // Store the KEY (not index) to track what's being edited
-  this.editingExamKey = examKey;
+  // Store the DISPLAY index (not the real index)
+  // This allows us to highlight the correct row in the table
+  this.editingRow = displayIndex;
 
   // Create a clean copy for editing
   this.editedExam = JSON.parse(JSON.stringify(examToEdit));
 
-  console.log('✏️ Edit mode started for:', this.editingExamKey);
-  console.log('Exam data:', this.editedExam);
+  console.log('✏️ Edit mode started for display index:', this.editingRow);
 
   // Load available options
   this.availableSlots = [];
@@ -1341,8 +1794,6 @@ startEdit(displayIndex: number) {
     this.onEditSlotChange();
   }
 }
-
- 
 
   onEditDayChange() {
 if (!this.editedExam || !this.editedExam.DAY) {
@@ -1364,19 +1815,6 @@ if (!this.editedExam || !this.editedExam.DAY) {
  
 
 
-onEditSlotChange() {
-if (!this.editedExam || !this.editedExam.DAY || !this.editedExam.SLOT) {
-    this.availableRooms = [];
-    return;
-  }
-
-  const slotKey = `${this.editedExam.DAY}_${this.editedExam.SLOT}`;
-  const usedRooms = this.usedRoomsPerSlot[slotKey] || new Set();
-  const allAvailableRooms = this.getAvailableRooms(this.rooms);
-
-  this.availableRooms = allAvailableRooms.filter(room => !usedRooms.has(room));
-  console.log(`✓ ${this.availableRooms.length} available rooms`);
-}
 
   cancelEdit() {
 
@@ -1392,13 +1830,92 @@ if (!this.editedExam || !this.editedExam.DAY || !this.editedExam.SLOT) {
   
 
 
+// saveEdit() {
+//   console.log('=== saveEdit called ===');
+//   console.log('Editing exam key:', this.editingExamKey);
+//   console.log('Edited data:', this.editedExam);
+
+//   // Safety checks
+//   if (!this.editingExamKey || !this.editedExam) {
+//     console.error('❌ No exam is being edited');
+//     this.showToast('Error', 'No exam selected for editing', 'destructive');
+//     return;
+//   }
+
+//   if (!this.editedExam.DAY || !this.editedExam.SLOT || !this.editedExam.ROOM) {
+//     this.showToast('Error', 'Please select Day, Time, and Room', 'destructive');
+//     return;
+//   }
+
+//   // Find the exam in the ORIGINAL array by key
+//   const realIndex = this.generatedSchedule.findIndex(
+//     e => this.getExamKey(e) === this.editingExamKey
+//   );
+
+//   if (realIndex === -1) {
+//     console.error('❌ Exam not found in generatedSchedule');
+//     this.showToast('Error', 'Exam not found', 'destructive');
+//     return;
+//   }
+
+//   console.log('📍 Found exam at real index:', realIndex);
+
+//   const original = this.generatedSchedule[realIndex];
+
+//   // Clear old room usage if schedule changed
+//   if (
+//     original.DAY !== this.editedExam.DAY ||
+//     original.SLOT !== this.editedExam.SLOT ||
+//     original.ROOM !== this.editedExam.ROOM
+//   ) {
+//     console.log('🔄 Schedule changed - updating room tracking');
+
+//     // Remove old room
+//     const oldSlots = this.getSlotsArray(original.SLOT);
+//     oldSlots.forEach(s => {
+//       const key = `${original.DAY}_${s}`;
+//       if (this.usedRoomsPerSlot[key]) {
+//         this.usedRoomsPerSlot[key].delete(original.ROOM);
+//       }
+//     });
+
+//     // Add new room
+//     const newSlots = this.getSlotsArray(this.editedExam.SLOT);
+//     newSlots.forEach(s => {
+//       const key = `${this.editedExam.DAY}_${s}`;
+//       if (!this.usedRoomsPerSlot[key]) {
+//         this.usedRoomsPerSlot[key] = new Set();
+//       }
+//       this.usedRoomsPerSlot[key].add(this.editedExam.ROOM);
+//     });
+//   }
+
+//   // Update the exam in the original array
+//   this.generatedSchedule[realIndex] = { ...this.editedExam };
+//   console.log('✅ Exam updated:', this.generatedSchedule[realIndex]);
+
+//   // Clear edit state
+//   this.editingExamKey = null;
+//   this.editedExam = null;
+//   this.availableSlots = [];
+//   this.availableRooms = [];
+
+//   // Rebuild everything
+//   this.generateCourseGridData();
+//   this.detectProctorConflicts();
+//   this.autoSaveToLocalStorage();
+
+//   this.showToast('Success', 'Exam updated');
+//   console.log('✓ Save completed');
+// }
+
 saveEdit() {
   console.log('=== saveEdit called ===');
-  console.log('Editing exam key:', this.editingExamKey);
+  console.log('Editing row:', this.editingRow);
   console.log('Edited data:', this.editedExam);
 
   // Safety checks
-  if (!this.editingExamKey || !this.editedExam) {
+  if (this.editingRow === null || !this.editedExam) {
     console.error('❌ No exam is being edited');
     this.showToast('Error', 'No exam selected for editing', 'destructive');
     return;
@@ -1409,55 +1926,121 @@ saveEdit() {
     return;
   }
 
-  // Find the exam in the ORIGINAL array by key
-  const realIndex = this.generatedSchedule.findIndex(
-    e => this.getExamKey(e) === this.editingExamKey
-  );
-
-  if (realIndex === -1) {
-    console.error('❌ Exam not found in generatedSchedule');
+  // Get the original exam from displayedSchedule using the display index
+  const displayedExam = this.displayedSchedule[this.editingRow];
+  
+  if (!displayedExam) {
+    console.error('❌ Exam not found in displayedSchedule');
     this.showToast('Error', 'Exam not found', 'destructive');
     return;
   }
 
-  console.log('📍 Found exam at real index:', realIndex);
+  // Find the actual exam(s) in generatedSchedule
+  const original = this.generatedSchedule.find(e => 
+    e.CODE === displayedExam.CODE &&
+    e.SUBJECT_ID === displayedExam.SUBJECT_ID &&
+    e.DAY === displayedExam.DAY &&
+    e.SLOT === displayedExam.SLOT
+  );
 
-  const original = this.generatedSchedule[realIndex];
+  if (!original) {
+    console.error('❌ Original exam not found');
+    this.showToast('Error', 'Exam not found', 'destructive');
+    return;
+  }
 
-  // Clear old room usage if schedule changed
-  if (
-    original.DAY !== this.editedExam.DAY ||
-    original.SLOT !== this.editedExam.SLOT ||
-    original.ROOM !== this.editedExam.ROOM
-  ) {
-    console.log('🔄 Schedule changed - updating room tracking');
+  // Check if this is a multi-slot exam
+  const isMultiSlot = original.IS_MULTI_SLOT;
+  const totalSlots = original.TOTAL_SLOTS || 1;
 
-    // Remove old room
-    const oldSlots = this.getSlotsArray(original.SLOT);
-    oldSlots.forEach(s => {
-      const key = `${original.DAY}_${s}`;
+  console.log(`📝 Editing ${isMultiSlot ? 'multi-slot' : 'single-slot'} exam (${totalSlots} slots)`);
+
+  // Clear old room usage for ALL slots of this exam
+  if (isMultiSlot) {
+    const allOldSlots = this.generatedSchedule.filter(e =>
+      e.CODE === original.CODE &&
+      e.SUBJECT_ID === original.SUBJECT_ID &&
+      e.DAY === original.DAY &&
+      e.ROOM === original.ROOM
+    );
+
+    allOldSlots.forEach(e => {
+      const key = `${e.DAY}_${e.SLOT}`;
       if (this.usedRoomsPerSlot[key]) {
-        this.usedRoomsPerSlot[key].delete(original.ROOM);
+        this.usedRoomsPerSlot[key].delete(e.ROOM);
       }
     });
 
-    // Add new room
-    const newSlots = this.getSlotsArray(this.editedExam.SLOT);
-    newSlots.forEach(s => {
-      const key = `${this.editedExam.DAY}_${s}`;
+    // Remove ALL old slot entries
+    this.generatedSchedule = this.generatedSchedule.filter(e =>
+      !(e.CODE === original.CODE &&
+        e.SUBJECT_ID === original.SUBJECT_ID &&
+        e.DAY === original.DAY &&
+        e.ROOM === original.ROOM)
+    );
+  } else {
+    // Single slot: clear old room
+    const key = `${original.DAY}_${original.SLOT}`;
+    if (this.usedRoomsPerSlot[key]) {
+      this.usedRoomsPerSlot[key].delete(original.ROOM);
+    }
+  }
+
+  // Add new entries
+  if (isMultiSlot) {
+    // Multi-slot: Add entries for all slots
+    const newSlotIndex = this.timeSlots.indexOf(this.editedExam.SLOT);
+    
+    if (newSlotIndex === -1) {
+      this.showToast('Error', 'Invalid time slot', 'destructive');
+      return;
+    }
+
+    if (newSlotIndex + totalSlots > this.timeSlots.length) {
+      this.showToast('Error', 'Not enough consecutive slots available', 'destructive');
+      return;
+    }
+
+    for (let i = 0; i < totalSlots; i++) {
+      const slot = this.timeSlots[newSlotIndex + i];
+      const key = `${this.editedExam.DAY}_${slot}`;
+      
       if (!this.usedRoomsPerSlot[key]) {
         this.usedRoomsPerSlot[key] = new Set();
       }
       this.usedRoomsPerSlot[key].add(this.editedExam.ROOM);
-    });
+
+      this.generatedSchedule.push({
+        ...this.editedExam,
+        SLOT: slot,
+        SLOT_INDEX: i,
+        TOTAL_SLOTS: totalSlots,
+        IS_MULTI_SLOT: true
+      });
+    }
+
+    console.log(`✅ Updated ${totalSlots} slot entries`);
+  } else {
+    // Single slot: Update entry
+    const key = `${this.editedExam.DAY}_${this.editedExam.SLOT}`;
+    if (!this.usedRoomsPerSlot[key]) {
+      this.usedRoomsPerSlot[key] = new Set();
+    }
+    this.usedRoomsPerSlot[key].add(this.editedExam.ROOM);
+
+    if (!isMultiSlot) {
+      // Replace at original index
+      this.generatedSchedule[this.editingRow] = { ...this.editedExam };
+    } else {
+      // Add as new single entry
+      this.generatedSchedule.push({ ...this.editedExam });
+    }
+
+    console.log('✅ Updated single slot entry');
   }
 
-  // Update the exam in the original array
-  this.generatedSchedule[realIndex] = { ...this.editedExam };
-  console.log('✅ Exam updated:', this.generatedSchedule[realIndex]);
-
   // Clear edit state
-  this.editingExamKey = null;
+  this.editingRow = null;
   this.editedExam = null;
   this.availableSlots = [];
   this.availableRooms = [];
@@ -1470,6 +2053,39 @@ saveEdit() {
   this.showToast('Success', 'Exam updated');
   console.log('✓ Save completed');
 }
+
+
+getMergedTimeDisplay(exam: ScheduledExam): string {
+  if (!exam.IS_MULTI_SLOT) {
+    return exam.SLOT;
+  }
+
+  // Find all slots for this exam
+  const allSlots = this.generatedSchedule
+    .filter(e => 
+      e.CODE === exam.CODE &&
+      e.SUBJECT_ID === exam.SUBJECT_ID &&
+      e.DAY === exam.DAY &&
+      e.ROOM === exam.ROOM &&
+      e.IS_MULTI_SLOT
+    )
+    .sort((a, b) => (a.SLOT_INDEX || 0) - (b.SLOT_INDEX || 0))
+    .map(e => e.SLOT);
+
+  if (allSlots.length <= 1) {
+    return exam.SLOT;
+  }
+
+  // Merge the time range
+  const firstSlot = allSlots[0];
+  const lastSlot = allSlots[allSlots.length - 1];
+
+  const startTime = firstSlot.split('-')[0].trim();
+  const endTime = lastSlot.split('-')[1].trim();
+
+  return `${startTime} - ${endTime}`;
+}
+
 
 
   updateEditField(field: keyof ScheduledExam, value: any) {
@@ -1566,51 +2182,221 @@ saveEdit() {
   }
 
  
-  moveExam(exam: ScheduledExam, newDay: string, newSlot: string) {
-  const index = this.generatedSchedule.findIndex(
-    e => e.SUBJECT_ID === exam.SUBJECT_ID &&
-         e.CODE === exam.CODE &&
-         e.DAY === exam.DAY &&
-         e.SLOT === exam.SLOT
-  );
+//   moveExam(exam: ScheduledExam, newDay: string, newSlot: string) {
+//   const index = this.generatedSchedule.findIndex(
+//     e => e.SUBJECT_ID === exam.SUBJECT_ID &&
+//          e.CODE === exam.CODE &&
+//          e.DAY === exam.DAY &&
+//          e.SLOT === exam.SLOT
+//   );
 
-  if (index === -1) return;
+//   if (index === -1) return;
 
-  // Clear old room usage
-  const oldSlots = this.getSlotsArray(exam.SLOT);
-  oldSlots.forEach(s => {
-    const key = `${exam.DAY}_${s}`;
-    if (this.usedRoomsPerSlot[key]) {
-      this.usedRoomsPerSlot[key].delete(exam.ROOM);
+//   // Clear old room usage
+//   const oldSlots = this.getSlotsArray(exam.SLOT);
+//   oldSlots.forEach(s => {
+//     const key = `${exam.DAY}_${s}`;
+//     if (this.usedRoomsPerSlot[key]) {
+//       this.usedRoomsPerSlot[key].delete(exam.ROOM);
+//     }
+//   });
+
+//   // Update day/slot
+//   this.generatedSchedule[index].DAY = newDay;
+//   this.generatedSchedule[index].SLOT = newSlot;
+
+//   // Map to Exam for room assignment
+//   const examForRoom: Exam = {
+//     code: exam.CODE,
+//     subjectId: exam.SUBJECT_ID,
+//     title: exam.DESCRIPTIVE_TITLE,
+//     course: exam.COURSE,
+//     deptCode: exam.DEPT_SUB,
+//     yearLevel: exam.YEAR_LEVEL,
+//     instructor: exam.INSTRUCTOR,
+//     dept: exam.DEPT,
+//     lec: 0,
+//     oe: exam.OE || 0,
+//     version: ''
+//   };
+
+//   // Get new room
+//   const newSlots = this.getSlotsArray(newSlot);
+//   const newRoom = newSlots.length > 1 
+//     ? this.getFreeRoomForMultiSlot(examForRoom, newDay, newSlots, this.rooms)
+//     : this.getFreeRoomForSlot(examForRoom, newDay, newSlot, this.rooms);
+
+//   this.generatedSchedule[index].ROOM = newRoom;
+
+//   this.generateCourseGridData();
+//   this.detectProctorConflicts();
+//   this.autoSaveToLocalStorage();
+// }
+
+moveExam(exam: ScheduledExam, newDay: string, newSlot: string) {
+  if (exam.IS_MULTI_SLOT) {
+    // === MULTI-SLOT EXAM MOVE ===
+    
+    // Find all entries for this exam
+    const allExamSlots = this.generatedSchedule.filter(e =>
+      e.CODE === exam.CODE &&
+      e.DAY === exam.DAY &&
+      e.ROOM === exam.ROOM
+    ).sort((a, b) => (a.SLOT_INDEX || 0) - (b.SLOT_INDEX || 0));
+
+    if (allExamSlots.length === 0) {
+      this.showToast('Error', 'Exam not found', 'destructive');
+      return;
     }
-  });
 
-  // Update day/slot
-  this.generatedSchedule[index].DAY = newDay;
-  this.generatedSchedule[index].SLOT = newSlot;
+    const totalSlots = exam.TOTAL_SLOTS || allExamSlots.length;
+    
+    // Get new consecutive slots
+    const newSlotIndex = this.timeSlots.indexOf(newSlot);
+    if (newSlotIndex === -1) {
+      this.showToast('Error', 'Invalid time slot', 'destructive');
+      return;
+    }
 
-  // Map to Exam for room assignment
-  const examForRoom: Exam = {
-    code: exam.CODE,
-    subjectId: exam.SUBJECT_ID,
-    title: exam.DESCRIPTIVE_TITLE,
-    course: exam.COURSE,
-    deptCode: exam.DEPT_SUB,
-    yearLevel: exam.YEAR_LEVEL,
-    instructor: exam.INSTRUCTOR,
-    dept: exam.DEPT,
-    lec: 0,
-    oe: exam.OE || 0,
-    version: ''
-  };
+    if (newSlotIndex + totalSlots > this.timeSlots.length) {
+      this.showToast('Error', 'Not enough consecutive slots available', 'destructive');
+      return;
+    }
 
-  // Get new room
-  const newSlots = this.getSlotsArray(newSlot);
-  const newRoom = newSlots.length > 1 
-    ? this.getFreeRoomForMultiSlot(examForRoom, newDay, newSlots, this.rooms)
-    : this.getFreeRoomForSlot(examForRoom, newDay, newSlot, this.rooms);
+    const newSlots: string[] = [];
+    for (let i = 0; i < totalSlots; i++) {
+      newSlots.push(this.timeSlots[newSlotIndex + i]);
+    }
 
-  this.generatedSchedule[index].ROOM = newRoom;
+    // Check room availability for all new slots
+    const availableRooms = this.getAvailableRooms(this.rooms);
+    let newRoom = exam.ROOM;
+    let roomAvailable = true;
+
+    for (const slot of newSlots) {
+      const key = `${newDay}_${slot}`;
+      if (!this.usedRoomsPerSlot[key]) {
+        this.usedRoomsPerSlot[key] = new Set();
+      }
+      
+      // Check if current room is available in all slots
+      if (this.usedRoomsPerSlot[key].has(exam.ROOM)) {
+        roomAvailable = false;
+        break;
+      }
+    }
+
+    // If room not available, find a new one
+    if (!roomAvailable) {
+     const examForRoom: Exam = {
+  code: exam.CODE,
+  subjectId: exam.SUBJECT_ID,
+  title: exam.DESCRIPTIVE_TITLE,
+  course: exam.COURSE,
+  deptCode: exam.DEPT_SUB,
+  yearLevel: exam.YEAR_LEVEL,
+  instructor: exam.INSTRUCTOR,
+  dept: exam.DEPT,
+  lec: 0,
+  lab: 0,
+  oe: exam.OE || 0,
+  version: '',
+  room: exam.ROOM || '' // ⭐ ADD THIS LINE
+};
+
+      newRoom = this.getFreeRoomForMultiSlotSameRoom(examForRoom, newDay, newSlots, availableRooms);
+      
+      if (!newRoom || newRoom === 'TBD') {
+        this.showToast('Error', 'No available room for all slots', 'destructive');
+        return;
+      }
+    }
+
+    // Clear old room usage
+    allExamSlots.forEach(oldExam => {
+      const key = `${oldExam.DAY}_${oldExam.SLOT}`;
+      if (this.usedRoomsPerSlot[key]) {
+        this.usedRoomsPerSlot[key].delete(oldExam.ROOM);
+      }
+    });
+
+    // Remove old entries
+    this.generatedSchedule = this.generatedSchedule.filter(e =>
+      !(e.CODE === exam.CODE && e.DAY === exam.DAY && e.ROOM === exam.ROOM)
+    );
+
+    // Add new entries
+    newSlots.forEach((slot, index) => {
+      const key = `${newDay}_${slot}`;
+      if (!this.usedRoomsPerSlot[key]) {
+        this.usedRoomsPerSlot[key] = new Set();
+      }
+      this.usedRoomsPerSlot[key].add(newRoom);
+
+      this.generatedSchedule.push({
+        ...exam,
+        DAY: newDay,
+        SLOT: slot,
+        ROOM: newRoom,
+        SLOT_INDEX: index,
+        TOTAL_SLOTS: totalSlots
+      });
+    });
+
+    this.showToast('Success', `Multi-slot exam moved to ${newDay} ${newSlots.join(', ')}`);
+    
+  } else {
+    // === SINGLE SLOT EXAM MOVE (your existing logic) ===
+    
+    const index = this.generatedSchedule.findIndex(
+      e => e.SUBJECT_ID === exam.SUBJECT_ID &&
+           e.CODE === exam.CODE &&
+           e.DAY === exam.DAY &&
+           e.SLOT === exam.SLOT
+    );
+
+    if (index === -1) {
+      this.showToast('Error', 'Exam not found', 'destructive');
+      return;
+    }
+
+    // Clear old room usage
+    const oldSlots = this.getSlotsArray(exam.SLOT);
+    oldSlots.forEach(s => {
+      const key = `${exam.DAY}_${s}`;
+      if (this.usedRoomsPerSlot[key]) {
+        this.usedRoomsPerSlot[key].delete(exam.ROOM);
+      }
+    });
+
+    // Update day/slot
+    this.generatedSchedule[index].DAY = newDay;
+    this.generatedSchedule[index].SLOT = newSlot;
+
+    // Map to Exam for room assignment
+    const examForRoom: Exam = {
+      code: exam.CODE,
+      subjectId: exam.SUBJECT_ID,
+      title: exam.DESCRIPTIVE_TITLE,
+      course: exam.COURSE,
+      deptCode: exam.DEPT_SUB,
+      yearLevel: exam.YEAR_LEVEL,
+      instructor: exam.INSTRUCTOR,
+      dept: exam.DEPT,
+      lec: 0,
+      lab: 0,
+      oe: exam.OE || 0,
+      version: ''
+    };
+
+    // Get new room
+    const newSlots = this.getSlotsArray(newSlot);
+    const newRoom = newSlots.length > 1 
+      ? this.getFreeRoomForMultiSlot(examForRoom, newDay, newSlots, this.rooms)
+      : this.getFreeRoomForSlot(examForRoom, newDay, newSlot, this.rooms);
+
+    this.generatedSchedule[index].ROOM = newRoom;
+  }
 
   this.generateCourseGridData();
   this.detectProctorConflicts();
@@ -1792,16 +2578,45 @@ assignProctorButtonClicked(exam: any) {
   }, 0);
 }
 // HELPER: Get full exam object from partial data
+// getFullExam(partialExam: any, day: string, slot: string): ScheduledExam | null {
+//   const title = (partialExam.DESCRIPTIVE_TITLE || partialExam.title || '').toUpperCase().trim();
+//   const code = (partialExam.CODE || partialExam.code || '').toUpperCase().trim();
+  
+//   return this.generatedSchedule.find(e =>
+//     e.DAY === day &&
+//     e.SLOT === slot &&
+//     (e.DESCRIPTIVE_TITLE.toUpperCase().trim() === title ||
+//      e.CODE.toUpperCase().trim() === code)
+//   ) || null;
+// }
+
 getFullExam(partialExam: any, day: string, slot: string): ScheduledExam | null {
   const title = (partialExam.DESCRIPTIVE_TITLE || partialExam.title || '').toUpperCase().trim();
   const code = (partialExam.CODE || partialExam.code || '').toUpperCase().trim();
   
-  return this.generatedSchedule.find(e =>
+  const exam = this.generatedSchedule.find(e =>
     e.DAY === day &&
     e.SLOT === slot &&
     (e.DESCRIPTIVE_TITLE.toUpperCase().trim() === title ||
      e.CODE.toUpperCase().trim() === code)
-  ) || null;
+  );
+
+  if (!exam) return null;
+
+  // If it's a multi-slot exam, add info about all slots
+  if (exam.IS_MULTI_SLOT) {
+    const allSlots = this.generatedSchedule
+      .filter(e => e.CODE === exam.CODE && e.DAY === day && e.ROOM === exam.ROOM)
+      .sort((a, b) => (a.SLOT_INDEX || 0) - (b.SLOT_INDEX || 0))
+      .map(e => e.SLOT);
+    
+    return {
+      ...exam,
+      ALL_SLOTS: allSlots
+    } as any;
+  }
+  
+  return exam;
 }
 
 
@@ -2278,98 +3093,6 @@ assignProc(exam: ScheduledExam, proctor: string) {
 }
 
 
-
-
-// 8. GETTER: Filtered proctor list
-get filteredProctorList(): ScheduledExam[] {
-  const query = (this.proctorSearchQuery || '').toLowerCase().trim();
-  
-  if (!query) {
-    return this.generatedSchedule;
-  }
-  
-  return this.generatedSchedule.filter(exam => {
-    const searchable = [
-      exam.CODE,
-      exam.DESCRIPTIVE_TITLE,
-      exam.COURSE,
-      exam.INSTRUCTOR,
-      exam.PROCTOR,
-      exam.ROOM,
-      exam.DAY,
-      exam.SUBJECT_ID
-    ].map(s => (s || '').toLowerCase()).join(' ');
-    
-    return searchable.includes(query);
-  });
-}
-
-
-generateCourseGridData() {
-  console.log('=== Generating Course Grid Data ===');
-  
-  const uniqueCourses = Array.from(new Set(this.generatedSchedule.map(e => e.COURSE))).sort();
-  const uniqueDays = Array.from(new Set(this.generatedSchedule.map(e => e.DAY)));
-
-  const grid: any = {};
-  
-  uniqueDays.forEach(day => {
-    grid[day] = {};
-    uniqueCourses.forEach(course => {
-      grid[day][course] = {};
-      this.timeSlots.forEach(slot => {
-        grid[day][course][slot] = [];
-      });
-    });
-  });
-
-  this.generatedSchedule.forEach(exam => {
-    const normalizedCourse = exam.COURSE.trim();
-    if (!grid[exam.DAY][normalizedCourse]) grid[exam.DAY][normalizedCourse] = {};
-    if (!grid[exam.DAY][normalizedCourse][exam.SLOT]) grid[exam.DAY][normalizedCourse][exam.SLOT] = [];
-
-    // Use consistent property names
-    grid[exam.DAY][normalizedCourse][exam.SLOT].push({
-      CODE: exam.CODE,
-      SUBJECT_ID: exam.SUBJECT_ID,
-      DESCRIPTIVE_TITLE: exam.DESCRIPTIVE_TITLE,
-      COURSE: exam.COURSE,
-      YEAR_LEVEL: exam.YEAR_LEVEL,
-      ROOM: exam.ROOM,
-      DEPT: exam.DEPT,
-      INSTRUCTOR: exam.INSTRUCTOR,
-      PROCTOR: exam.PROCTOR,
-      HAS_CONFLICT: exam.HAS_CONFLICT,
-      // Keep lowercase for backward compatibility
-      code: exam.CODE,
-      subjectId: exam.SUBJECT_ID,
-      title: exam.DESCRIPTIVE_TITLE,
-      room: exam.ROOM,
-      dept: exam.DEPT,
-      yearLevel: exam.YEAR_LEVEL || 1
-    });
-  });
-
-  // Sort exams by year level
-  uniqueDays.forEach(day => {
-    uniqueCourses.forEach(course => {
-      this.timeSlots.forEach(slot => {
-        if (grid[day][course][slot]) {
-          grid[day][course][slot].sort((a: any, b: any) => 
-            (a.YEAR_LEVEL || a.yearLevel) - (b.YEAR_LEVEL || b.yearLevel)
-          );
-        }
-      });
-    });
-  });
-
-  this.courseGridData = { grid, courses: uniqueCourses, days: uniqueDays };
-  console.log('✓ Course grid generated');
-  
-  return { grid, courses: uniqueCourses, days: uniqueDays };
-}
-
-// 11. FIXED: View course grid
 viewCourseGrid() {
   console.log('Viewing course grid...');
   this.generateCourseGridData();
@@ -2568,7 +3291,9 @@ private restrictedRooms: string[] = [
   'MChem', 'MLab1', 'MLab2', 'NutriS', 'MTL',
   'A-102', 'A-203', 'A-204', 'A-205', 'A-219', 'A-221',
   'A-225', 'A-226', 'A-234', 'A-302', 'A-306', 'A-308',
-  'A-309', 'A-310', 'A-311', 'A-312'
+  'A-309', 'A-310', 'A-311', 'A-312', 'EMC', 'Hosp', 'Molec', 'Nutri', 
+  'Pharm', 'SMTL', 'TBA', 'Virtu', 'to be', 'BTL', 'BUL', 'DemoR', 'TBD'
+
 ];
 
 // Helper: Filter out restricted rooms
@@ -2580,268 +3305,85 @@ private getAvailableRooms(roomsList: string[]): string[] {
 
 
 
+generateCourseGridData() {
+  console.log('=== Generating Course Grid Data ===');
 
-// generateExamSchedule() {
-//   if (this.exams.length === 0) {
-//     this.showToast('Error', 'Please import exams first', 'destructive');
-//     return;
-//   }
+  const uniqueCourses = Array.from(new Set(this.generatedSchedule.map(e => e.COURSE))).sort();
+  const uniqueDays = Array.from(new Set(this.generatedSchedule.map(e => e.DAY)));
 
-//   const allRooms = this.rooms.length > 0 ? this.rooms.sort() : ['A', 'C', 'K', 'L', 'M', 'N'];
-//   const roomsList = this.getAvailableRooms(allRooms);
-  
-//   console.log(`📍 Available rooms (${roomsList.length}):`, roomsList);
-//   console.log(`🚫 Restricted rooms (${this.restrictedRooms.length}):`, this.restrictedRooms);
-  
-//   const schedule: ScheduledExam[] = [];
+  const grid: any = {};
 
-//   // Reset room tracking
-//   this.usedRoomsPerSlot = {};
+  // Initialize empty grid
+  uniqueDays.forEach(day => {
+    grid[day] = {};
+    uniqueCourses.forEach(course => {
+      grid[day][course] = {};
+      this.timeSlots.forEach(slot => {
+        grid[day][course][slot] = [];
+      });
+    });
+  });
 
-//   // Group exams by course
-//   const courseGroups: { [course: string]: Exam[] } = {};
-//   this.exams.forEach(exam => {
-//     const course = exam.course ? exam.course.toUpperCase().trim() : '';
-//     if (!courseGroups[course]) courseGroups[course] = [];
-//     courseGroups[course].push(exam);
-//   });
+  // Populate grid
+  this.generatedSchedule.forEach(exam => {
+    const normalizedCourse = exam.COURSE.trim();
+    const slotCount = exam.durationHours / (this.SLOT_HOUR || 1) || 1; // Determine number of slots
+    const startSlotIndex = this.timeSlots.indexOf(exam.SLOT);
 
-//   // Track already scheduled exams by subject+title (to group same subject+title together)
-//   const subjectTitleSlot: { [key: string]: { day: string; slots: string[]; codes: Set<string> } } = {};
-  
-//   // Track merged exams by subject+title+code (to skip exact duplicates)
-//   const subjectTitleCodeSlot: { [key: string]: boolean } = {};
+    for (let i = 0; i < slotCount; i++) {
+      const slotKey = this.timeSlots[startSlotIndex + i];
+      if (!slotKey) continue; // Skip if slot exceeds timeSlots array
 
-//   // Track exams per day for balancing
-//   const examsPerDay: { [day: string]: number } = {};
-//   this.days.forEach(day => examsPerDay[day] = 0);
+      if (!grid[exam.DAY][normalizedCourse][slotKey]) grid[exam.DAY][normalizedCourse][slotKey] = [];
 
-//   // Global slot rotation for even distribution
-//   let globalSlotIndex = 0;
-//   let globalDayIndex = 0;
+      grid[exam.DAY][normalizedCourse][slotKey].push({
+        CODE: exam.CODE,
+        SUBJECT_ID: exam.SUBJECT_ID,
+        DESCRIPTIVE_TITLE: exam.DESCRIPTIVE_TITLE,
+        COURSE: exam.COURSE,
+        YEAR_LEVEL: exam.YEAR_LEVEL,
+        ROOM: exam.ROOM,
+        DEPT: exam.DEPT,
+        INSTRUCTOR: exam.INSTRUCTOR,
+        PROCTOR: exam.PROCTOR,
+        HAS_CONFLICT: exam.HAS_CONFLICT,
+        SLOT: slotKey,
+        SLOT_INDEX: i,       // 0 = first slot, 1 = second slot, etc.
+        TOTAL_SLOTS: slotCount,
+        IS_MULTI_SLOT: slotCount > 1,
 
-//   for (const course of Object.keys(courseGroups)) {
-//     const courseExams = courseGroups[course];
-    
-//     console.log(`\n📚 Processing course: ${course} (${courseExams.length} exams)`);
+        // lowercase for backward compatibility
+        code: exam.CODE,
+        subjectId: exam.SUBJECT_ID,
+        title: exam.DESCRIPTIVE_TITLE,
+        room: exam.ROOM,
+        dept: exam.DEPT,
+        yearLevel: exam.YEAR_LEVEL || 1
+      });
+    }
+  });
 
-//     for (const exam of courseExams) {
-//       const subjectId = exam.subjectId ? exam.subjectId.toUpperCase().trim() : '';
-//       const title = exam.title ? exam.title.toUpperCase().trim() : '';
-//       const code = exam.code ? exam.code.toUpperCase().trim() : '';
-      
-//       const subjectTitleCodeKey = `${subjectId}_${title}_${code}`;
-//       const subjectTitleKey = `${subjectId}_${title}`;
+  // Sort exams in each slot by year level
+  uniqueDays.forEach(day => {
+    uniqueCourses.forEach(course => {
+      this.timeSlots.forEach(slot => {
+        if (grid[day][course][slot]) {
+          grid[day][course][slot].sort((a: any, b: any) =>
+            (a.YEAR_LEVEL || a.yearLevel) - (b.YEAR_LEVEL || b.yearLevel)
+          );
+        }
+      });
+    });
+  });
 
-//       // Skip if exact duplicate (same subject+title+code) already scheduled
-//       if (subjectTitleCodeSlot[subjectTitleCodeKey]) {
-//         console.log(`⏭️ Skipping duplicate: ${code}`);
-//         continue;
-//       }
+  this.courseGridData = { grid, courses: uniqueCourses, days: uniqueDays };
+  console.log('✓ Course grid generated');
 
-//       const totalUnits = (exam.lec || 0) + (exam.oe || 0);
-//       const slotsNeeded = totalUnits >= 6 ? 2 : 1;
-
-//       let day = '';
-//       let slots: string[] = [];
-//       let assignedRoom = '';
-
-//       // Check if this subject+title combination already has a schedule
-//       if (subjectTitleSlot[subjectTitleKey]) {
-//         // SAME SUBJECT+TITLE EXISTS - use same day/timeslot, different room
-//         const existing = subjectTitleSlot[subjectTitleKey];
-//         day = existing.day;
-//         slots = [...existing.slots];
-        
-//         console.log(`📌 Grouping ${code} with existing ${Array.from(existing.codes).join(', ')} on ${day} ${slots.join(',')}`);
-        
-//         // Add this code to the tracking set
-//         existing.codes.add(code);
-        
-//       } else {
-//         // NEW SUBJECT+TITLE - assign using round-robin distribution
-        
-//         // Special handling for last day - check morning slot availability FIRST
-//         const lastDay = this.days[this.days.length - 1];
-//         const morningSlots = this.getMorningSlots([...this.timeSlots]);
-        
-//         // Find day with minimum exams (balanced distribution)
-//         let sortedDays = [...this.days].sort((a, b) => 
-//           examsPerDay[a] - examsPerDay[b]
-//         );
-        
-//         // If the least-loaded day is the last day but no morning slots available,
-//         // skip to the next available day
-//         if (sortedDays[0] === lastDay && morningSlots.length === 0) {
-//           console.log(`⏭️ Skipping last day (no morning slots), using next day`);
-//           sortedDays = sortedDays.slice(1); // Remove last day from options
-          
-//           // If all days are the last day (shouldn't happen), force use first day
-//           if (sortedDays.length === 0) {
-//             sortedDays = [this.days[0]];
-//           }
-//         }
-        
-//         // Use round-robin with load balancing
-//         day = sortedDays[0]; // Pick day with fewest exams
-        
-//         // Increment counter for this day
-//         examsPerDay[day]++;
-        
-//         console.log(`📊 Day distribution: ${JSON.stringify(examsPerDay)}`);
-
-//         // Determine time slots
-//         const isLastDay = day === lastDay;
-        
-//         // Get available time slots based on constraints
-//         let availableSlots = [...this.timeSlots];
-        
-//         // Handle CFED restriction (no 7:30 AM)
-//         if ((subjectId || '').includes('CFED')) {
-//           availableSlots = availableSlots.filter(t => !t.startsWith('7:30'));
-//         }
-        
-//         // Avoid 12pm onwards on last day - STRICT ENFORCEMENT
-//         if (isLastDay) {
-//           const morningSlots = availableSlots.filter(slot => {
-//             return this.isMorningSlot(slot);
-//           });
-          
-//           console.log(`🌅 Last day detected for ${code}`);
-//           console.log(`   Available slots: ${availableSlots.length}, Morning slots: ${morningSlots.length}`);
-          
-//           if (morningSlots.length > 0) {
-//             availableSlots = morningSlots;
-//             console.log(`✅ Using morning slots only: ${morningSlots.join(', ')}`);
-//           } else {
-//             console.warn(`⚠️ WARNING: No morning slots available! Exam ${code} will be scheduled after 12pm`);
-//           }
-//         }
-
-//         // Assign consecutive slots based on global rotation
-//         slots = [];
-//         for (let i = 0; i < slotsNeeded; i++) {
-//           const slotIdx = (globalSlotIndex + i) % availableSlots.length;
-//           slots.push(availableSlots[slotIdx]);
-//         }
-        
-//         // Move to next slot position for next exam (non-consecutive)
-//         globalSlotIndex = (globalSlotIndex + slotsNeeded) % availableSlots.length;
-
-//         // Store this new subject+title group
-//         subjectTitleSlot[subjectTitleKey] = { 
-//           day, 
-//           slots, 
-//           codes: new Set([code]) 
-//         };
-        
-//         console.log(`🆕 New group for ${code}: ${day} ${slots.join(',')} | Slot Index: ${globalSlotIndex}`);
-//       }
-
-//       // CRITICAL: Multi-slot exams (6+ units) must use THE SAME ROOM across all slots
-//       if (slotsNeeded > 1) {
-//         assignedRoom = this.getFreeRoomForMultiSlotSameRoom(exam, day, slots, roomsList);
-//       } else {
-//         assignedRoom = this.getFreeRoomForSlotStrict(exam, day, slots[0], roomsList);
-//       }
-
-//       if (!assignedRoom) {
-//         console.error(`❌ No room available for ${code} on ${day} ${slots.join(',')}`);
-//         assignedRoom = 'TBD';
-//       }
-
-//       // Mark this exact exam (subject+title+code) as scheduled
-//       subjectTitleCodeSlot[subjectTitleCodeKey] = true;
-
-//       // Merge slots into one string
-//       let mergedSlot = '';
-//       if (slots.length === 1) {
-//         mergedSlot = slots[0];
-//       } else {
-//         const firstSlot = slots[0];
-//         const lastSlot = slots[slots.length - 1];
-//         if (firstSlot.includes('-') && lastSlot.includes('-')) {
-//           const startTime = firstSlot.split('-')[0].trim();
-//           const endTime = lastSlot.split('-')[1].trim();
-//           mergedSlot = `${startTime}-${endTime}`;
-//         } else {
-//           mergedSlot = slots.join('-');
-//         }
-//       }
-
-//       schedule.push({
-//         CODE: exam.code,
-//         SUBJECT_ID: exam.subjectId,
-//         DESCRIPTIVE_TITLE: exam.title,
-//         COURSE: exam.course,
-//         YEAR_LEVEL: exam.yearLevel,
-//         INSTRUCTOR: exam.instructor,
-//         DEPT: exam.dept,
-//         DEPT_SUB: exam.deptCode,
-
-//         OE: exam.oe,
-//         DAY: day,
-//         SLOT: mergedSlot,
-//         ROOM: assignedRoom,
-//         PROCTOR: exam.instructor || 'TBD',
-//         HAS_CONFLICT: false
-//       });
-//     }
-//   }
-
-//   this.generatedSchedule = schedule;
-  
-//   // Validate last day schedule
-//   const lastDay = this.days[this.days.length - 1];
-//   const lastDayExams = schedule.filter(s => s.DAY === lastDay);
-//   const lastDayAfternoonExams = lastDayExams.filter(s => !this.isMorningSlot(s.SLOT));
-  
-//   console.log('\n📊 FINAL DISTRIBUTION:');
-//   this.days.forEach(day => {
-//     const count = schedule.filter(s => s.DAY === day).length;
-//     const morningCount = schedule.filter(s => s.DAY === day && this.isMorningSlot(s.SLOT)).length;
-//     const afternoonCount = count - morningCount;
-//     console.log(`  ${day}: ${count} exams (${morningCount} morning, ${afternoonCount} afternoon)`);
-//   });
-  
-//   if (lastDayAfternoonExams.length > 0) {
-//     console.warn(`\n⚠️ WARNING: ${lastDayAfternoonExams.length} exams scheduled after 12pm on last day:`);
-//     lastDayAfternoonExams.forEach(e => {
-//       console.warn(`   - ${e.CODE} at ${e.SLOT}`);
-//     });
-//   } else {
-//     console.log(`\n✅ SUCCESS: All exams on last day (${lastDay}) are scheduled before 12pm`);
-//   }
-  
-//   // Detect unscheduled exams
-//   this.detectUnscheduledExams();
-
-//   // Compute unscheduled exams
-//   this.unscheduledExams = this.exams.filter(e => {
-//     return !this.generatedSchedule.some(s =>
-//       (s.CODE || '').toUpperCase() === (e.code || '').toUpperCase()
-//     );
-//   });
-
-//   console.log('\n📋 UNSCHEDULED EXAMS:', this.unscheduledExams.length);
-//   if (this.unscheduledExams.length > 0) {
-//     console.log(this.unscheduledExams.map(e => e.code).join(', '));
-//   }
-
-//   this.detectProctorConflicts();
-//   this.currentStep = 'generate';
-//   this.showToast('Schedule Generated', `${schedule.length} exams scheduled successfully`);
-//   this.autoSaveToLocalStorage();
-// }
+  return { grid, courses: uniqueCourses, days: uniqueDays };
+}
 
 
 
-
-// Replace your generateExamSchedule() method with this enhanced version
-
-// Replace your generateExamSchedule() method with this enhanced version
-
-// Replace your generateExamSchedule() method with this enhanced version
 
 generateExamSchedule() {
   if (this.exams.length === 0) {
@@ -2856,8 +3398,6 @@ generateExamSchedule() {
   console.log(`🚫 Restricted rooms (${this.restrictedRooms.length}):`, this.restrictedRooms);
   
   const schedule: ScheduledExam[] = [];
-
-  // Reset room tracking
   this.usedRoomsPerSlot = {};
 
   // Group exams by course
@@ -2869,22 +3409,21 @@ generateExamSchedule() {
   });
 
   // Track already scheduled exams by subject+title
-  const subjectTitleSlot: { [key: string]: { day: string; slots: string[]; codes: Set<string> } } = {};
+  const subjectTitleSlot: { 
+    [key: string]: { 
+      day: string; 
+      slots: string[]; 
+      room: string; 
+      codes: Set<string> 
+    } 
+  } = {};
   
-  // Track merged exams by subject+title+code
   const subjectTitleCodeSlot: { [key: string]: boolean } = {};
-
-  // Track exams per day for balancing
   const examsPerDay: { [day: string]: number } = {};
   this.days.forEach(day => examsPerDay[day] = 0);
 
-  // ⭐ NEW: Track which slots each course has used on each day (to prevent consecutive)
   const courseSlotsByDay: { [course: string]: { [day: string]: Set<string> } } = {};
-
-  // Global slot rotation for even distribution
   let globalSlotIndex = 0;
-
-  // Get last day for afternoon restriction
   const lastDay = this.days[this.days.length - 1];
 
   for (const course of Object.keys(courseGroups)) {
@@ -2892,7 +3431,50 @@ generateExamSchedule() {
     
     console.log(`\n📚 Processing course: ${course} (${courseExams.length} exams)`);
 
-    // ⭐ Initialize tracking for this course
+    // ⭐ NEW: Count sections per subject (subjectId + title)
+    const subjectSectionCount: { [key: string]: number } = {};
+    courseExams.forEach(exam => {
+      const subjectId = exam.subjectId ? exam.subjectId.toUpperCase().trim() : '';
+      const title = exam.title ? exam.title.toUpperCase().trim() : '';
+      const subjectKey = `${subjectId}_${title}`;
+      subjectSectionCount[subjectKey] = (subjectSectionCount[subjectKey] || 0) + 1;
+    });
+
+    // ⭐ NEW: Sort exams by section count (most sections first)
+    const sortedExams = [...courseExams].sort((a, b) => {
+    
+      const subjA = a.subjectId ? a.subjectId.toUpperCase().trim() : '';
+const titleA = a.title ? a.title.toUpperCase().trim() : '';
+const keyA = `${subjA}_${titleA}`;
+
+const subjB = b.subjectId ? b.subjectId.toUpperCase().trim() : '';
+const titleB = b.title ? b.title.toUpperCase().trim() : '';
+const keyB = `${subjB}_${titleB}`; 
+
+      const countA = subjectSectionCount[keyA] || 0;
+      const countB = subjectSectionCount[keyB] || 0;
+      
+      // Sort by count descending (most sections first)
+      if (countA !== countB) return countB - countA;
+      
+      // If same count, sort alphabetically
+      return keyA.localeCompare(keyB);
+    });
+
+    console.log('📊 Subject priority order:');
+    const loggedSubjects = new Set<string>();
+    sortedExams.forEach(exam => {
+const subj = exam.subjectId ? exam.subjectId.toUpperCase().trim() : '';
+const title = exam.title ? exam.title.toUpperCase().trim() : '';
+const subjectKey = `${subj}_${title}`;
+
+if (!loggedSubjects.has(subjectKey)) {
+        console.log(`  ${subjectKey}: ${subjectSectionCount[subjectKey]} sections`);
+        loggedSubjects.add(subjectKey);
+      }
+    });
+
+    // Initialize tracking for this course
     if (!courseSlotsByDay[course]) {
       courseSlotsByDay[course] = {};
       this.days.forEach(day => {
@@ -2900,7 +3482,7 @@ generateExamSchedule() {
       });
     }
 
-    for (const exam of courseExams) {
+    for (const exam of sortedExams) {
       const subjectId = exam.subjectId ? exam.subjectId.toUpperCase().trim() : '';
       const title = exam.title ? exam.title.toUpperCase().trim() : '';
       const code = exam.code ? exam.code.toUpperCase().trim() : '';
@@ -2908,264 +3490,441 @@ generateExamSchedule() {
       const subjectTitleCodeKey = `${subjectId}_${title}_${code}`;
       const subjectTitleKey = `${subjectId}_${title}`;
 
-      // Skip if exact duplicate already scheduled
       if (subjectTitleCodeSlot[subjectTitleCodeKey]) {
         console.log(`⏭️ Skipping duplicate: ${code}`);
         continue;
       }
 
-      const totalUnits = (exam.lec || 0) + (exam.oe || 0);
+      const totalUnits = (exam.lec || 0) + (exam.lab || 0);
       const slotsNeeded = totalUnits >= 6 ? 2 : 1;
+
+      // ⭐ NEW: Check instructor classification for time restrictions
+const instructorStatus = exam.instructorClassificationStatus ? exam.instructorClassificationStatus.toUpperCase().trim() : '';
+      const isPartTime = instructorStatus.includes('PART TIME') || instructorStatus.includes('PART-TIME');
 
       let day = '';
       let slots: string[] = [];
       let assignedRoom = '';
+// ⭐ NEW: Check if we should prioritize original room over grouping
+let preferOriginalRoom = false;
+const originalRoom = exam.room ? exam.room.trim() : '';
 
-      // Check if this subject+title combination already has a schedule
-      if (subjectTitleSlot[subjectTitleKey]) {
-        // SAME SUBJECT+TITLE EXISTS - use same day/timeslot, different room
-        const existing = subjectTitleSlot[subjectTitleKey];
-        day = existing.day;
-        slots = [...existing.slots];
+if (originalRoom && subjectTitleSlot[subjectTitleKey]) {
+  // This subject already has a scheduled slot
+  const existing = subjectTitleSlot[subjectTitleKey];
+  const existingSlotKey = `${existing.day}_${existing.slots[0]}`;
+  
+  // Check if original room is FREE in the existing slot
+  if (!this.usedRoomsPerSlot[existingSlotKey]) {
+    this.usedRoomsPerSlot[existingSlotKey] = new Set();
+  }
+  
+  const isOriginalFreeInExisting = !this.usedRoomsPerSlot[existingSlotKey].has(originalRoom);
+  
+  // If original room is occupied in the group slot, check other slots
+  if (!isOriginalFreeInExisting && !this.restrictedRooms.includes(originalRoom)) {
+    // Check if original room is free in ANY other slot
+    let foundSlotWithOriginalRoom = false;
+    
+    for (const checkDay of this.days) {
+      for (const checkSlot of this.timeSlots) {
+        const checkKey = `${checkDay}_${checkSlot}`;
+        if (!this.usedRoomsPerSlot[checkKey]) {
+          this.usedRoomsPerSlot[checkKey] = new Set();
+        }
         
-        console.log(`📌 Grouping ${code} with existing ${Array.from(existing.codes).join(', ')} on ${day} ${slots.join(',')}`);
+        if (!this.usedRoomsPerSlot[checkKey].has(originalRoom)) {
+          foundSlotWithOriginalRoom = true;
+          console.log(`💡 ${code}: Original room ${originalRoom} is FREE in ${checkDay} ${checkSlot} - considering separate schedule`);
+          break;
+        }
+      }
+      if (foundSlotWithOriginalRoom) break;
+    }
+    
+    if (foundSlotWithOriginalRoom) {
+      preferOriginalRoom = true;
+      console.log(`🎯 ${code}: Prioritizing original room ${originalRoom} over grouping with ${subjectTitleKey}`);
+    }
+  }
+}
+
+// Now check grouping (but skip if we're prioritizing original room)
+let shouldGroup = false;
+let groupIsFull = false;
+
+if (subjectTitleSlot[subjectTitleKey]) {
+  // This subject already has a scheduled slot
+  const existing = subjectTitleSlot[subjectTitleKey];
+  const firstSlot = existing.slots[0];
+  const slotKey = `${existing.day}_${firstSlot}`;
+  
+  if (!this.usedRoomsPerSlot[slotKey]) {
+    this.usedRoomsPerSlot[slotKey] = new Set();
+  }
+  
+  const roomsUsed = this.usedRoomsPerSlot[slotKey].size;
+  const roomsAvailable = roomsList.length - roomsUsed;
+  
+  // ✅ Room buffer: need at least 3 rooms available
+  if (roomsAvailable >= 3) {
+    // ✅ Room available - GROUP WITH EXISTING
+    shouldGroup = true;
+    day = existing.day;
+    slots = [...existing.slots];
+    assignedRoom = '';
+    
+    console.log(`📌 Grouping ${code} with existing ${Array.from(existing.codes).join(', ')} on ${day} ${slots.join(',')} (${roomsUsed}/${roomsList.length} rooms used)`);
+    existing.codes.add(code);
+  } else {
+    // ⚠️ Slot is FULL - create OVERFLOW group
+    groupIsFull = true;
+    console.warn(`⚠️ ${code}: Slot full for ${subjectTitleKey} (${roomsUsed}/${roomsList.length}) - creating overflow group`);
+  }
+}
+
+// If not grouping (either new subject OR overflow), find a new slot
+if (!shouldGroup) {
+  // NEW SUBJECT or OVERFLOW - assign schedule
+  let sortedDays = [...this.days].sort((a, b) => 
+    examsPerDay[a] - examsPerDay[b]
+  );
+  
+  let foundSafeSlot = false;
+  let bestDay = '';
+  let bestSlots: string[] = [];
+  
+  for (const candidateDay of sortedDays) {
+    let availableSlots = [...this.timeSlots];
+    
+    // ⏰ Part-time instructor restriction
+    if (isPartTime) {
+      const partTimeStartIndex = this.timeSlots.findIndex(s => s.startsWith('1:30') || s.startsWith('1:00'));
+      if (partTimeStartIndex !== -1) {
+        availableSlots = this.timeSlots.slice(partTimeStartIndex);
+        console.log(`⏰ Part-time instructor ${exam.instructor} - restricted to slots: ${availableSlots.join(', ')}`);
+      }
+    }
+
+    // 📚 Allied course restriction
+    const sectionCount = subjectSectionCount[subjectTitleKey] || 1;
+    const isAlliedCourse = sectionCount > 1;
+    if (isAlliedCourse) {
+      availableSlots = availableSlots.filter(t => !t.startsWith('7:30'));
+      console.log(`📚 Allied course ${subjectId} (${sectionCount} sections) - no 7:30 AM slot`);
+    }
+    
+    // 🌅 Last day morning-only restriction
+    if (candidateDay === lastDay) {
+      availableSlots = this.getMorningSlots(availableSlots);
+      if (availableSlots.length === 0) {
+        console.warn(`⚠️ No morning slots on last day for ${code}, trying other days`);
+        continue;
+      }
+    }
+    
+    // Find non-consecutive slots WITH room availability
+    const usedSlots = courseSlotsByDay[course][candidateDay];
+    const safeSlots: string[] = [];
+    
+    for (const slot of availableSlots) {
+      const slotIdx = this.timeSlots.indexOf(slot);
+      let isSafe = true;
+      
+      // CHECK 1: Non-consecutive
+      for (let offset = 0; offset < slotsNeeded; offset++) {
+        const checkSlot = this.timeSlots[slotIdx + offset];
+        if (!checkSlot) {
+          isSafe = false;
+          break;
+        }
         
-        existing.codes.add(code);
+        if (this.isSlotConsecutiveToAny(checkSlot, usedSlots)) {
+          isSafe = false;
+          break;
+        }
+      }
+      
+      if (isSafe && slotIdx > 0) {
+        const slotBefore = this.timeSlots[slotIdx - 1];
+        if (usedSlots.has(slotBefore)) {
+          isSafe = false;
+        }
+      }
+      
+      if (isSafe && slotIdx + slotsNeeded < this.timeSlots.length) {
+        const slotAfter = this.timeSlots[slotIdx + slotsNeeded];
+        if (usedSlots.has(slotAfter)) {
+          isSafe = false;
+        }
+      }
+      
+      // CHECK 2: Room availability
+      if (isSafe) {
+        let roomsAvailable = true;
         
+        for (let i = 0; i < slotsNeeded; i++) {
+          const checkSlot = this.timeSlots[slotIdx + i];
+          const slotKey = `${candidateDay}_${checkSlot}`;
+          
+          if (!this.usedRoomsPerSlot[slotKey]) {
+            this.usedRoomsPerSlot[slotKey] = new Set();
+          }
+          
+          const usedInSlot = this.usedRoomsPerSlot[slotKey].size;
+          
+          // Need at least 5 rooms free (buffer)
+          if (usedInSlot >= roomsList.length - 5) {
+            roomsAvailable = false;
+            break;
+          }
+        }
+        
+        isSafe = roomsAvailable;
+      }
+      
+      if (isSafe) {
+        safeSlots.push(slot);
+      }
+    }
+    
+    if (safeSlots.length > 0) {
+      bestDay = candidateDay;
+      const chosenSlot = safeSlots[globalSlotIndex % safeSlots.length];
+      const chosenIdx = this.timeSlots.indexOf(chosenSlot);
+      
+      bestSlots = [];
+      for (let i = 0; i < slotsNeeded; i++) {
+        bestSlots.push(this.timeSlots[chosenIdx + i]);
+      }
+      
+      foundSafeSlot = true;
+      
+      if (groupIsFull) {
+        console.log(`✅ Found OVERFLOW slot for ${code}: ${bestDay} ${bestSlots.join(',')}`);
       } else {
-        // NEW SUBJECT+TITLE - assign with enhanced constraints
-        
-        // Find day with minimum exams (balanced distribution)
-        let sortedDays = [...this.days].sort((a, b) => 
-          examsPerDay[a] - examsPerDay[b]
-        );
-        
-        // ⭐ TRY TO FIND A DAY+SLOT THAT AVOIDS CONSECUTIVE EXAMS
-        let foundSafeSlot = false;
-        let bestDay = '';
-        let bestSlots: string[] = [];
-        
-        for (const candidateDay of sortedDays) {
-          // Get available time slots based on constraints
-          let availableSlots = [...this.timeSlots];
-          
-          // Handle CFED restriction (no 7:30 AM)
-          if ((subjectId || '').includes('CFED')) {
-            availableSlots = availableSlots.filter(t => !t.startsWith('7:30'));
-          }
-          
-          // ⭐ CRITICAL: Enforce morning-only on last day
-          if (candidateDay === lastDay) {
-            availableSlots = this.getMorningSlots(availableSlots);
-            
-            if (availableSlots.length === 0) {
-              console.warn(`⚠️ No morning slots on last day for ${code}, trying other days`);
-              continue; // Skip this day entirely
-            }
-          }
-          
-          // ⭐ ENHANCED: Filter out slots that are consecutive to already-scheduled ones
-          // Also ensure we don't pick slots that would CREATE consecutive exams
-          const usedSlots = courseSlotsByDay[course][candidateDay];
-          const safeSlots: string[] = [];
-          
-          for (const slot of availableSlots) {
-            const slotIdx = this.timeSlots.indexOf(slot);
-            let isSafe = true;
-            
-            // Check if this slot or any slot we'd need is consecutive to used slots
-            for (let offset = 0; offset < slotsNeeded; offset++) {
-              const checkSlot = this.timeSlots[slotIdx + offset];
-              if (!checkSlot) {
-                isSafe = false; // Not enough consecutive slots available
-                break;
-              }
-              
-              // Check if this slot is consecutive to any used slot
-              if (this.isSlotConsecutiveToAny(checkSlot, usedSlots)) {
-                isSafe = false;
-                break;
-              }
-            }
-            
-            // Also check the slot BEFORE this range
-            if (isSafe && slotIdx > 0) {
-              const slotBefore = this.timeSlots[slotIdx - 1];
-              if (usedSlots.has(slotBefore)) {
-                isSafe = false; // Would create consecutive with previous slot
-              }
-            }
-            
-            // Also check the slot AFTER this range
-            if (isSafe && slotIdx + slotsNeeded < this.timeSlots.length) {
-              const slotAfter = this.timeSlots[slotIdx + slotsNeeded];
-              if (usedSlots.has(slotAfter)) {
-                isSafe = false; // Would create consecutive with next slot
-              }
-            }
-            
-            if (isSafe) {
-              safeSlots.push(slot);
-            }
-          }
-          
-          if (safeSlots.length > 0) {
-            // Found safe slots on this day!
-            bestDay = candidateDay;
-            
-            // Pick the first safe slot (or rotate through them)
-            const chosenSlot = safeSlots[globalSlotIndex % safeSlots.length];
-            const chosenIdx = this.timeSlots.indexOf(chosenSlot);
-            
-            bestSlots = [];
-            for (let i = 0; i < slotsNeeded; i++) {
-              bestSlots.push(this.timeSlots[chosenIdx + i]);
-            }
-            
-            foundSafeSlot = true;
-            console.log(`✅ Found safe non-consecutive slot for ${code}: ${bestDay} ${bestSlots.join(',')}`);
-            break; // Stop searching
-          }
+        console.log(`✅ Found safe non-consecutive slot for ${code}: ${bestDay} ${bestSlots.join(',')}`);
+      }
+      break;
+    }
+  }
+  
+  // Fallback: allow consecutive if needed
+  if (!foundSafeSlot) {
+    console.warn(`⚠️ Could not find non-consecutive slot for ${code}, trying fallback`);
+    
+    for (const candidateDay of sortedDays) {
+      let availableSlots = [...this.timeSlots];
+      
+      if (isPartTime) {
+        const partTimeStartIndex = this.timeSlots.findIndex(s => s.startsWith('1:30') || s.startsWith('1:00'));
+        if (partTimeStartIndex !== -1) {
+          availableSlots = this.timeSlots.slice(partTimeStartIndex);
         }
-        
-        // If no safe slot found, try again but allow consecutive slots
-        // (This is a fallback when the schedule is very tight)
-        if (!foundSafeSlot) {
-          console.warn(`⚠️ Could not find non-consecutive slot for ${code}, trying with room availability only`);
-          
-          for (const candidateDay of sortedDays) {
-            let availableSlots = [...this.timeSlots];
-            
-            if ((subjectId || '').includes('CFED')) {
-              availableSlots = availableSlots.filter(t => !t.startsWith('7:30'));
-            }
-            
-            if (candidateDay === lastDay) {
-              availableSlots = this.getMorningSlots(availableSlots);
-              if (availableSlots.length === 0) continue;
-            }
-            
-            // Find slots with available rooms (ignore consecutive for now)
-            for (const slot of availableSlots) {
-              const slotIdx = this.timeSlots.indexOf(slot);
-              const checkSlots: string[] = [];
-              
-              let hasRooms = true;
-              for (let i = 0; i < slotsNeeded; i++) {
-                const checkSlot = this.timeSlots[slotIdx + i];
-                if (!checkSlot) {
-                  hasRooms = false;
-                  break;
-                }
-                checkSlots.push(checkSlot);
-                
-                const slotKey = `${candidateDay}_${checkSlot}`;
-                if (!this.usedRoomsPerSlot[slotKey]) {
-                  this.usedRoomsPerSlot[slotKey] = new Set();
-                }
-                if (this.usedRoomsPerSlot[slotKey].size >= roomsList.length) {
-                  hasRooms = false;
-                  break;
-                }
-              }
-              
-              if (hasRooms) {
-                bestDay = candidateDay;
-                bestSlots = checkSlots;
-                foundSafeSlot = true;
-                console.warn(`⚠️ Using fallback consecutive slot for ${code}: ${bestDay} ${bestSlots.join(',')}`);
-                break;
-              }
-            }
-            
-            if (foundSafeSlot) break;
-          }
-        }
-        
-        if (!foundSafeSlot) {
-          console.error(`❌ CRITICAL: Cannot schedule ${code} - no valid slots on any day!`);
-          continue; // Skip this exam
-        }
-        
-        day = bestDay;
-        slots = bestSlots;
-        
-        // Increment counter for this day
-        examsPerDay[day]++;
-        
-        // ⭐ Mark these slots as used by this course on this day
-        slots.forEach(slot => {
-          courseSlotsByDay[course][day].add(slot);
-        });
-        
-        // Move to next slot position for next exam
-        globalSlotIndex = (globalSlotIndex + slotsNeeded) % this.timeSlots.length;
+      }
+      
+      const sectionCount = subjectSectionCount[subjectTitleKey] || 1;
+      const isAlliedCourse = sectionCount > 1;
+      if (isAlliedCourse) {
+        availableSlots = availableSlots.filter(t => !t.startsWith('7:30'));
+      }
 
-        // Store this new subject+title group
+      if (candidateDay === lastDay) {
+        availableSlots = this.getMorningSlots(availableSlots);
+        if (availableSlots.length === 0) continue;
+      }
+      
+      for (const slot of availableSlots) {
+        const slotIdx = this.timeSlots.indexOf(slot);
+        const checkSlots: string[] = [];
+        
+        let hasRooms = true;
+        for (let i = 0; i < slotsNeeded; i++) {
+          const checkSlot = this.timeSlots[slotIdx + i];
+          if (!checkSlot) {
+            hasRooms = false;
+            break;
+          }
+          checkSlots.push(checkSlot);
+          
+          const slotKey = `${candidateDay}_${checkSlot}`;
+          if (!this.usedRoomsPerSlot[slotKey]) {
+            this.usedRoomsPerSlot[slotKey] = new Set();
+          }
+          if (this.usedRoomsPerSlot[slotKey].size >= roomsList.length - 3) {
+            hasRooms = false;
+            break;
+          }
+        }
+        
+        if (hasRooms) {
+          bestDay = candidateDay;
+          bestSlots = checkSlots;
+          foundSafeSlot = true;
+          console.warn(`⚠️ Using fallback slot for ${code}: ${bestDay} ${bestSlots.join(',')}`);
+          break;
+        }
+      }
+      
+      if (foundSafeSlot) break;
+    }
+  }
+  
+  if (!foundSafeSlot) {
+    console.error(`❌ CRITICAL: Cannot schedule ${code} - no valid slots on any day!`);
+    continue; // Skip this exam
+  }
+  
+  day = bestDay;
+  slots = bestSlots;
+  
+  examsPerDay[day]++;
+  
+  slots.forEach(slot => {
+    courseSlotsByDay[course][day].add(slot);
+  });
+  
+  globalSlotIndex = (globalSlotIndex + slotsNeeded) % this.timeSlots.length;
+  if (!subjectTitleSlot[subjectTitleKey] || groupIsFull) {
+    if (groupIsFull) {
+      console.log(`🔄 Creating OVERFLOW group for ${subjectTitleKey}: ${day} ${slots.join(',')}`);
+    } else {
+      console.log(`🆕 New group for ${code}: ${day} ${slots.join(',')} (${subjectSectionCount[subjectTitleKey]} sections)`);
+    }
+    
+    subjectTitleSlot[subjectTitleKey] = { 
+      day, 
+      slots, 
+      room: '',
+      codes: new Set([code]) 
+    };
+  }
+        
+        console.log(`🆕 New group for ${code}: ${day} ${slots.join(',')} (${subjectSectionCount[subjectTitleKey]} sections)`);
+      }
+
+      subjectTitleCodeSlot[subjectTitleCodeKey] = true;
+
+      // Assign rooms
+      if (slotsNeeded > 1) {
+        if (!assignedRoom) {
+          // Collect used rooms for all slots
+          const usedRoomsForSlots = new Set<string>();
+          slots.forEach(slot => {
+            const slotKey = `${day}_${slot}`;
+            if (this.usedRoomsPerSlot[slotKey]) {
+              this.usedRoomsPerSlot[slotKey].forEach(room => usedRoomsForSlots.add(room));
+            }
+          });
+          
+          console.log(`🔍 Multi-slot exam ${exam.code} (${exam.deptCode}): Total rooms: ${roomsList.length}, Used in slots: ${usedRoomsForSlots.size}`);
+          console.log(`   Available rooms: ${roomsList.filter(r => !usedRoomsForSlots.has(r)).join(', ')}`);
+          
+          // Try department-based assignment
+          assignedRoom = this.assignRoomByDepartment(exam, usedRoomsForSlots, roomsList);
+          
+          if (assignedRoom && assignedRoom !== 'TBD') {
+            // Mark room as used for all slots
+            slots.forEach(slot => {
+              const slotKey = `${day}_${slot}`;
+              if (!this.usedRoomsPerSlot[slotKey]) {
+                this.usedRoomsPerSlot[slotKey] = new Set();
+              }
+              this.usedRoomsPerSlot[slotKey].add(assignedRoom);
+            });
+            console.log(`✅ Department-based room assigned: ${assignedRoom} for ${exam.code}`);
+          } else {
+            console.error(`❌ No department room available for multi-slot exam ${exam.code} on ${day} - will show as 'Please assign room'`);
+            assignedRoom = 'TBD';
+          }
+        }
+        if (assignedRoom === 'TBD') assignedRoom = 'Please assign room';
+
+        slots.forEach((slot, index) => {
+          schedule.push({
+            CODE: exam.code,
+            SUBJECT_ID: exam.subjectId,
+            DESCRIPTIVE_TITLE: exam.title,
+            COURSE: exam.course,
+            YEAR_LEVEL: exam.yearLevel,
+            INSTRUCTOR: exam.instructor,
+            DEPT: exam.dept,
+            DEPT_SUB: exam.deptCode,
+            OE: exam.oe,
+            DAY: day,
+            SLOT: slot,
+            ROOM: assignedRoom,
+            PROCTOR: exam.instructor || 'TBD',
+            HAS_CONFLICT: false,
+            IS_MULTI_SLOT: true,
+            SLOT_INDEX: index,
+            TOTAL_SLOTS: slotsNeeded
+          });
+        });
+      } else {
+        if (!assignedRoom) {
+          const slotKey = `${day}_${slots[0]}`;
+          const usedRoomsForSlot = this.usedRoomsPerSlot[slotKey] || new Set<string>();
+          
+          console.log(`🔍 Single-slot exam ${exam.code} (${exam.deptCode}): Total rooms: ${roomsList.length}, Used in slot: ${usedRoomsForSlot.size}`);
+          console.log(`   Available rooms: ${roomsList.filter(r => !usedRoomsForSlot.has(r)).join(', ')}`);
+          
+          // Try department-based assignment
+          assignedRoom = this.assignRoomByDepartment(exam, usedRoomsForSlot, roomsList);
+          
+          if (assignedRoom && assignedRoom !== 'TBD') {
+            // Mark room as used
+            if (!this.usedRoomsPerSlot[slotKey]) {
+              this.usedRoomsPerSlot[slotKey] = new Set();
+            }
+            this.usedRoomsPerSlot[slotKey].add(assignedRoom);
+            console.log(`✅ Department-based room assigned: ${assignedRoom} for ${exam.code}`);
+          } else {
+            console.warn(`⚠️ No department room available for ${exam.code} - will show as 'Please assign room'`);
+            assignedRoom = 'TBD';
+          }
+        }
+        if (assignedRoom === 'TBD') assignedRoom = 'Please assign room';
+        
+        schedule.push({
+          CODE: exam.code,
+          SUBJECT_ID: exam.subjectId,
+          DESCRIPTIVE_TITLE: exam.title,
+          COURSE: exam.course,
+          YEAR_LEVEL: exam.yearLevel,
+          INSTRUCTOR: exam.instructor,
+          DEPT: exam.dept,
+          DEPT_SUB: exam.deptCode,
+          OE: exam.oe,
+          DAY: day,
+          SLOT: slots[0],
+          ROOM: assignedRoom,
+          PROCTOR: exam.instructor || 'TBD',
+          HAS_CONFLICT: false,
+          IS_MULTI_SLOT: false,
+          SLOT_INDEX: 0,
+          TOTAL_SLOTS: 1
+        });
+      }
+      
+      if (!subjectTitleSlot[subjectTitleKey]) {
         subjectTitleSlot[subjectTitleKey] = { 
           day, 
           slots, 
+          room: assignedRoom,
           codes: new Set([code]) 
         };
-        
-        console.log(`🆕 New group for ${code}: ${day} ${slots.join(',')} | Non-consecutive: ${foundSafeSlot}`);
       }
-
-      // CRITICAL: Multi-slot exams (6+ units) must use THE SAME ROOM across all slots
-      if (slotsNeeded > 1) {
-        assignedRoom = this.getFreeRoomForMultiSlotSameRoom(exam, day, slots, roomsList);
-      } else {
-        assignedRoom = this.getFreeRoomForSlotStrict(exam, day, slots[0], roomsList);
-      }
-
-      if (!assignedRoom) {
-        console.error(`❌ No room available for ${code} on ${day} ${slots.join(',')}`);
-        assignedRoom = 'TBD';
-      }
-
-      // Mark this exact exam as scheduled
-      subjectTitleCodeSlot[subjectTitleCodeKey] = true;
-
-      // Merge slots into one string
-      let mergedSlot = '';
-      if (slots.length === 1) {
-        mergedSlot = slots[0];
-      } else {
-        const firstSlot = slots[0];
-        const lastSlot = slots[slots.length - 1];
-        if (firstSlot.includes('-') && lastSlot.includes('-')) {
-          const startTime = firstSlot.split('-')[0].trim();
-          const endTime = lastSlot.split('-')[1].trim();
-          mergedSlot = `${startTime}-${endTime}`;
-        } else {
-          mergedSlot = slots.join('-');
-        }
-      }
-
-      schedule.push({
-        CODE: exam.code,
-        SUBJECT_ID: exam.subjectId,
-        DESCRIPTIVE_TITLE: exam.title,
-        COURSE: exam.course,
-        YEAR_LEVEL: exam.yearLevel,
-        INSTRUCTOR: exam.instructor,
-        DEPT: exam.dept,
-        DEPT_SUB: exam.deptCode,
-        OE: exam.oe,
-        DAY: day,
-        SLOT: mergedSlot,
-        ROOM: assignedRoom,
-        PROCTOR: exam.instructor || 'TBD',
-        HAS_CONFLICT: false
-      });
     }
   }
-
-  this.generatedSchedule = schedule;
   
-  // ⭐ VALIDATION: Check for violations
+  this.generatedSchedule = schedule;
   this.validateScheduleConstraints(schedule);
   
+
+    this.detectScheduleConflicts();
+
+
   console.log('\n📊 FINAL DISTRIBUTION:');
   this.days.forEach(day => {
     const count = schedule.filter(s => s.DAY === day).length;
@@ -3174,7 +3933,6 @@ generateExamSchedule() {
     console.log(`  ${day}: ${count} exams (${morningCount} morning, ${afternoonCount} afternoon)`);
   });
   
-  // Detect unscheduled exams
   this.detectUnscheduledExams();
 
   this.unscheduledExams = this.exams.filter(e => {
@@ -3190,8 +3948,85 @@ generateExamSchedule() {
 
   this.detectProctorConflicts();
   this.currentStep = 'generate';
-  this.showToast('Schedule Generated', `${schedule.length} exams scheduled successfully`);
+  this.showToast('Schedule Generated', `${schedule.length} exams scheduled successfully and ${this.UnenrolledExam.length} removed Unenrolled Exams`);
   this.autoSaveToLocalStorage();
+}
+
+getFirstAvailableRoom(day: string, slots: string[], roomsList: string[]): string | null {
+  for (const room of roomsList) {
+    let roomAvailable = true;
+    for (const slot of slots) {
+      const key = `${day}_${slot}`;
+      if (!this.usedRoomsPerSlot[key]) this.usedRoomsPerSlot[key] = new Set();
+      if (this.usedRoomsPerSlot[key].has(room)) {
+        roomAvailable = false;
+        break;
+      }
+    }
+    if (roomAvailable) {
+      // Mark room as used for all slots
+      for (const slot of slots) {
+        this.usedRoomsPerSlot[`${day}_${slot}`].add(room);
+      }
+      return room;
+    }
+  }
+  return null;
+}
+
+computeCombinedTime(startSlot: string, totalSlots: number): string {
+  const slotTimes: { [key: string]: { start: string; end: string } } = {
+    "9:00 - 10:30": { start: "9:00", end: "10:30" },
+    "10:30 - 12:00": { start: "10:30", end: "12:00" },
+    "1:00 - 2:30": { start: "1:00", end: "2:30" },
+    "2:30 - 4:00": { start: "2:30", end: "4:00" }
+  };
+
+  const slotIndex = this.timeSlots.indexOf(startSlot);
+  if (slotIndex === -1) return startSlot;
+
+  const start = slotTimes[startSlot].start;
+
+  const endSlot = this.timeSlots[slotIndex + totalSlots - 1];
+const endSlotTime = slotTimes[endSlot];
+const end = (endSlotTime && endSlotTime.end) || slotTimes[startSlot].end;
+  return `${start} - ${end}`;
+}
+
+getMergedSlot(exam: any): string {
+  // If not multi-slot, return regular slot
+  if (!exam.IS_MULTI_SLOT || exam.SLOT_INDEX !== 0) {
+    return exam.SLOT;
+  }
+  
+  // Find the starting slot index
+  const slotIndex = this.timeSlots.indexOf(exam.SLOT);
+  if (slotIndex === -1) return exam.SLOT;
+  
+  // Get all slots for this exam
+  const slots: string[] = [];
+  for (let i = 0; i < exam.TOTAL_SLOTS; i++) {
+    const slot = this.timeSlots[slotIndex + i];
+    if (slot) slots.push(slot);
+  }
+  
+  // Merge the time range
+  if (slots.length === 1) return slots[0];
+  
+  const firstSlot = slots[0];
+  const lastSlot = slots[slots.length - 1];
+  
+  const startTime = firstSlot.split('-')[0].trim();
+  const endTime = lastSlot.split('-')[1].trim();
+  
+  return `${startTime} - ${endTime}`;
+}
+
+get displayedSchedule() {
+  // Filter to show only first slot of multi-slot exams
+  return this.filteredSchedule.filter(exam => 
+    !exam.IS_MULTI_SLOT || exam.SLOT_INDEX === 0
+  );
 }
 
 // ⭐ NEW HELPER METHOD: Check if a slot is consecutive to any slot in a set
@@ -3712,18 +4547,20 @@ applyMove(newDay: string, newSlot: string) {
     if (index !== -1) {
       // Map to Exam
       const examForRoom: Exam = {
-        code: exam.CODE,
-        subjectId: exam.SUBJECT_ID,
-        title: exam.DESCRIPTIVE_TITLE,
-        course: exam.COURSE,
-        deptCode: exam.DEPT_SUB,
-        yearLevel: exam.YEAR_LEVEL,
-        instructor: exam.INSTRUCTOR,
-        dept: exam.DEPT,
-        lec: 0,
-        oe: exam.OE || 0,
-        version: ''
-      };
+  code: exam.CODE,
+  subjectId: exam.SUBJECT_ID,
+  title: exam.DESCRIPTIVE_TITLE,
+  course: exam.COURSE,
+  deptCode: exam.DEPT_SUB,
+  yearLevel: exam.YEAR_LEVEL,
+  instructor: exam.INSTRUCTOR,
+  dept: exam.DEPT,
+  lec: 0,
+  lab: 0,
+  oe: exam.OE || 0,
+  version: '',
+  room: exam.ROOM || '' // ⭐ ADD THIS LINE
+};
 
       // CRITICAL: Combine used rooms with batch rooms to prevent duplicates
       const combinedUsed = new Set([...usedRooms, ...assignedRoomsInBatch]);
@@ -3775,6 +4612,51 @@ closeMovePopup() {
 }
 
 // 10. Remove exam by title (from grid button)
+// removeExamByTitle(title: string) {
+//   if (!title) {
+//     this.showToast('Error', 'No title provided', 'destructive');
+//     return;
+//   }
+
+//   const confirmed = confirm(`Are you sure you want to remove all exams with title "${title}"?`);
+//   if (!confirmed) return;
+
+//   // Find all exams with this title
+//   const examsToRemove = this.generatedSchedule.filter(e => 
+//     (e.DESCRIPTIVE_TITLE || '').toUpperCase().trim() === title.toUpperCase().trim()
+//   );
+
+//   if (examsToRemove.length === 0) {
+//     this.showToast('Error', 'No exams found with this title', 'destructive');
+//     return;
+//   }
+
+//   console.log(`Removing ${examsToRemove.length} exam(s) with title "${title}"`);
+
+//   // Clear room usage for these exams
+//   examsToRemove.forEach(exam => {
+//     const slots = this.getSlotsArray(exam.SLOT);
+//     slots.forEach(slot => {
+//       const key = `${exam.DAY}_${slot}`;
+//       if (this.usedRoomsPerSlot[key]) {
+//         this.usedRoomsPerSlot[key].delete(exam.ROOM);
+//       }
+//     });
+//   });
+
+//   // Remove from schedule
+//   this.generatedSchedule = this.generatedSchedule.filter(e => 
+//     (e.DESCRIPTIVE_TITLE || '').toUpperCase().trim() !== title.toUpperCase().trim()
+//   );
+
+//   // Rebuild grid
+//   this.generateCourseGridData();
+//   this.detectProctorConflicts();
+//   this.autoSaveToLocalStorage();
+
+//   this.showToast('Removed', `${examsToRemove.length} exam(s) removed`);
+// }
+
 removeExamByTitle(title: string) {
   if (!title) {
     this.showToast('Error', 'No title provided', 'destructive');
@@ -3784,7 +4666,7 @@ removeExamByTitle(title: string) {
   const confirmed = confirm(`Are you sure you want to remove all exams with title "${title}"?`);
   if (!confirmed) return;
 
-  // Find all exams with this title
+  // Find all exams with this title (including all slots of multi-slot exams)
   const examsToRemove = this.generatedSchedule.filter(e => 
     (e.DESCRIPTIVE_TITLE || '').toUpperCase().trim() === title.toUpperCase().trim()
   );
@@ -3794,20 +4676,17 @@ removeExamByTitle(title: string) {
     return;
   }
 
-  console.log(`Removing ${examsToRemove.length} exam(s) with title "${title}"`);
+  console.log(`Removing ${examsToRemove.length} exam slot(s) with title "${title}"`);
 
-  // Clear room usage for these exams
+  // Clear room usage for all slots
   examsToRemove.forEach(exam => {
-    const slots = this.getSlotsArray(exam.SLOT);
-    slots.forEach(slot => {
-      const key = `${exam.DAY}_${slot}`;
-      if (this.usedRoomsPerSlot[key]) {
-        this.usedRoomsPerSlot[key].delete(exam.ROOM);
-      }
-    });
+    const key = `${exam.DAY}_${exam.SLOT}`;
+    if (this.usedRoomsPerSlot[key]) {
+      this.usedRoomsPerSlot[key].delete(exam.ROOM);
+    }
   });
 
-  // Remove from schedule
+  // Remove all slots from schedule
   this.generatedSchedule = this.generatedSchedule.filter(e => 
     (e.DESCRIPTIVE_TITLE || '').toUpperCase().trim() !== title.toUpperCase().trim()
   );
@@ -3817,9 +4696,62 @@ removeExamByTitle(title: string) {
   this.detectProctorConflicts();
   this.autoSaveToLocalStorage();
 
-  this.showToast('Removed', `${examsToRemove.length} exam(s) removed`);
+  // Count unique exams removed
+  const uniqueCodes = new Set(examsToRemove.map(e => e.CODE));
+  this.showToast('Removed', `${uniqueCodes.size} exam(s) removed (${examsToRemove.length} slot entries)`);
 }
 
+
+removeExamByCode(code: string) {
+  if (!code) {
+    this.showToast('Error', 'No code provided', 'destructive');
+    return;
+  }
+
+  Swal.fire({
+    title: 'Remove Exam?',
+    text: `Remove all slots for exam ${code}?`,
+    type: 'warning',
+    showCancelButton: true,
+    confirmButtonColor: '#d33',
+    confirmButtonText: 'Yes, remove it!'
+  }).then((result) => {
+    if (result.value) {
+      // Find all slots for this exam (including multi-slot)
+      const examsToRemove = this.generatedSchedule.filter(e => 
+        e.CODE.toUpperCase().trim() === code.toUpperCase().trim()
+      );
+
+      // Clear room usage
+      examsToRemove.forEach(exam => {
+        const key = `${exam.DAY}_${exam.SLOT}`;
+        if (this.usedRoomsPerSlot[key]) {
+          this.usedRoomsPerSlot[key].delete(exam.ROOM);
+        }
+      });
+
+      // Remove all entries
+      this.generatedSchedule = this.generatedSchedule.filter(e => 
+        e.CODE.toUpperCase().trim() !== code.toUpperCase().trim()
+      );
+
+      this.generateCourseGridData();
+      this.detectProctorConflicts();
+      this.autoSaveToLocalStorage();
+
+      this.showToast('Removed', `Exam ${code} removed (${examsToRemove.length} slot entries)`);
+      this.cd.detectChanges();
+    }
+  });
+}
+
+isFirstSlotOfMultiSlot(exam: any): boolean {
+  return exam.IS_MULTI_SLOT && exam.SLOT_INDEX === 0;
+}
+
+isLastSlotOfMultiSlot(exam: any): boolean {
+  return exam.IS_MULTI_SLOT && exam.SLOT_INDEX === (exam.TOTAL_SLOTS || 1) - 1;
+}
 
 // NEW: Toggle unscheduled exams panel
 toggleUnscheduledPanel() {
@@ -3860,6 +4792,7 @@ editUnscheduledExam(exam: Exam) {
     instructor: exam.instructor,
     dept: exam.dept,
     lec: exam.lec || 0,
+    lab: exam.lab || 0,
     oe: exam.oe || 0,
     version: exam.version || ''
   };
@@ -3889,6 +4822,8 @@ saveAndRescheduleExam() {
     instructor: this.editFormData.instructor,
     dept: this.editFormData.dept,
     lec: this.editFormData.lec || 0,
+   lab: this.editFormData.lec || 0,
+
     oe: this.editFormData.oe || 0,
     version: this.editFormData.version || ''
   };
@@ -3927,7 +4862,7 @@ scheduleUnscheduledExam(exam: Exam) {
 
   let day = '';
   let slots: string[] = [];
-  const totalUnits = (exam.lec || 0) + (exam.oe || 0);
+  const totalUnits = (exam.lec || 0) + (exam.lab || 0);
   const slotsNeeded = totalUnits >= 6 ? 2 : 1;
 
   for (const dayOption of this.days) {
@@ -4179,13 +5114,14 @@ async precomputeAllProctorSuggestions() {
   this.allProctorsMap.clear();
   this.processingCancelled = false;
   
-  const allInstructors = Array.from(
-    new Set(
-      this.generatedSchedule
-        .map(e => e.INSTRUCTOR ? e.INSTRUCTOR.toUpperCase().trim() : "")
-        .filter(i => i)
-    )
-  );
+// In precomputeAllProctorSuggestions - keep it simple:
+const allInstructors = Array.from(
+  new Set(
+    this.generatedSchedule
+      .map(e => e.INSTRUCTOR ? e.INSTRUCTOR.toUpperCase().trim() : "")
+      .filter(i => i) // Only filter empty strings
+  )
+);
 
   const CHUNK_SIZE = 25; // Process 25 exams per chunk
   const totalExams = this.generatedSchedule.length;
@@ -4274,10 +5210,11 @@ private processProctorChunk(chunk: ScheduledExam[], allInstructors: string[]) {
     });
     
     // Categorize available instructors
-    allInstructors.forEach(instructor => {
-      if (busyProctors.has(instructor)) return;
-      
-      allAvailable.push(instructor);
+    // In processProctorChunk - remove the "Unassigned" check:
+allInstructors.forEach(instructor => {
+  if (busyProctors.has(instructor)) return;
+  
+  allAvailable.push(instructor);
       
       const instructorDept = this.instructorDepartments.get(instructor) || '';
       const instructorSubjects = this.instructorSubjects.get(instructor) || new Set();
@@ -4324,19 +5261,76 @@ private sleep(ms: number): Promise<void> {
 
 
 // 3. Get suggestions (instant - returns cached data)
+// getSmartProctorSuggestions(exam: ScheduledExam): {
+//   sameSubject: string[];
+//   sameDept: string[];
+//   available: string[];
+// } {
+//   const cached = this.proctorSuggestionsMap.get(exam.CODE);
+//   return cached || { sameSubject: [], sameDept: [], available: [] };
+// }
+
 getSmartProctorSuggestions(exam: ScheduledExam): {
   sameSubject: string[];
   sameDept: string[];
   available: string[];
 } {
   const cached = this.proctorSuggestionsMap.get(exam.CODE);
-  return cached || { sameSubject: [], sameDept: [], available: [] };
+  if (!cached) return { sameSubject: [], sameDept: [], available: [] };
+  
+  const currentProctor = exam.PROCTOR ? exam.PROCTOR.toUpperCase().trim() : '';
+  
+  // Filter out "Unassigned" from suggestions
+  const filterValid = (list: string[]) => {
+    return list.filter(p => {
+      if (!p) return false;
+      const pUpper = p.toUpperCase().trim();
+      
+      // Keep if it's the current proctor
+      if (pUpper === currentProctor) return true;
+      
+      // Filter out "Unassigned" variants
+      return pUpper !== 'UNASSIGNED' && 
+             pUpper !== '(UNASSIGNED)' &&
+             pUpper !== 'TBD';
+    });
+  };
+  
+  return {
+    sameSubject: filterValid(cached.sameSubject),
+    sameDept: filterValid(cached.sameDept),
+    available: filterValid(cached.available)
+  };
 }
 
 // 4. Get all proctors (instant - returns cached data)
+// getAllProctorsForDropdown(exam: ScheduledExam): string[] {
+//   const cached = this.allProctorsMap.get(exam.CODE);
+//   return cached || ['No available instructor'];
+// }
+
 getAllProctorsForDropdown(exam: ScheduledExam): string[] {
   const cached = this.allProctorsMap.get(exam.CODE);
-  return cached || ['No available instructor'];
+  if (!cached) return ['No available instructor'];
+  
+  // ⭐ Filter out "Unassigned" from NEW selections only
+  // But if the exam already has "Unassigned" as current proctor, keep it
+  const currentProctor = exam.PROCTOR ? exam.PROCTOR.toUpperCase().trim() : '';
+  
+  const validProctors = cached.filter(p => {
+    if (!p) return false;
+    const pUpper = p.toUpperCase().trim();
+    
+    // Allow current proctor even if it's "Unassigned"
+    if (pUpper === currentProctor) return true;
+    
+    // Filter out "Unassigned" for new selections
+    return pUpper !== 'UNASSIGNED' && 
+           pUpper !== '(UNASSIGNED)' &&
+           pUpper !== 'TBD';
+  });
+  
+  return validProctors.length > 0 ? validProctors : ['No available instructor'];
 }
 
 // 5. Simple getters
@@ -4370,14 +5364,16 @@ private filterDebounceTimer: any;
 
 computeFilteredProctorList() {
   // Clear existing timer
-  if (this.filterDebounceTimer) {
-    clearTimeout(this.filterDebounceTimer);
-  }
+  // if (this.filterDebounceTimer) {
+  //   clearTimeout(this.filterDebounceTimer);
+  // }
   
-  // Debounce filtering by 300ms
-  this.filterDebounceTimer = setTimeout(() => {
-    this.executeFiltering();
-  }, 300);
+  // // Debounce filtering by 300ms
+  // this.filterDebounceTimer = setTimeout(() => {
+  //   this.executeFiltering();
+  // }, 300);
+   this.executeFiltering();
+  this.cd.detectChanges(); // Force UI update
 }
 
 private executeFiltering() {
@@ -4434,20 +5430,38 @@ private executeFiltering() {
   console.log(`Filtered: ${filtered.length} / ${this.generatedSchedule.length} exams`);
 }
 
+// get filteredProctorListEnhanced(): ScheduledExam[] {
+//   console.log('Getting filtered list, length:', this._filteredProctorList.length);
+//   return this._filteredProctorList;
+// }
+
 get filteredProctorListEnhanced(): ScheduledExam[] {
   console.log('Getting filtered list, length:', this._filteredProctorList.length);
-  return this._filteredProctorList;
+  
+  // Filter out duplicate multi-slot entries (show only first slot)
+  const uniqueExams = this._filteredProctorList.filter(exam => 
+    !exam.IS_MULTI_SLOT || exam.SLOT_INDEX === 0
+  );
+  
+  return uniqueExams;
 }
 
 // 7. OPTIMIZED: Assign proctor (only updates affected slot)
 assignProctorSmart(exam: ScheduledExam, proctor: string) {
-  if (!proctor || proctor === 'No available instructor' || proctor === '') {
-    this.showToast('Error', 'Please select a valid proctor', 'destructive');
+  // ⭐ NEW: Prevent assigning "Unassigned" or "TBD"
+  const proctorUpper = proctor ? proctor.toUpperCase().trim() : '';
+  
+  if (!proctor || 
+      proctor === 'No available instructor' || 
+      proctor === '' ||
+      proctorUpper === 'UNASSIGNED' ||
+      proctorUpper === '(UNASSIGNED)' ||
+      proctorUpper === 'TBD') {
+    this.showToast('Error', 'Cannot assign "Unassigned" or "TBD" as proctor. Please select a valid instructor.', 'destructive');
     return;
   }
   
   const previousProctor = exam.PROCTOR;
-  const proctorUpper = proctor.toUpperCase().trim();
   
   const conflict = this.generatedSchedule.find(e =>
     e !== exam &&
@@ -4497,7 +5511,8 @@ private executeProctorAssignment(exam: ScheduledExam, proctor: string) {
   
   // Only update suggestions for affected time slot (much faster)
   this.updateSuggestionsForTimeSlot(exam.DAY, exam.SLOT);
-  
+    this.detectProctorConflicts();
+
   const proctorSubjects = this.getInstructorSubjects(proctor);
   const examSubject = exam.SUBJECT_ID || '';
   
@@ -4576,21 +5591,56 @@ async autoAssignAllProctors() {
     examsBySlot[key].push(exam);
   });
 
-  const allInstructors = Array.from(
-    new Set(
-      this.generatedSchedule
-        .map(e => e.INSTRUCTOR ? e.INSTRUCTOR.toUpperCase().trim() : "")
-        .filter(i => i)
-    )
-  );
+ const allInstructors = Array.from(
+  new Set(
+    this.generatedSchedule
+      .map(e => e.INSTRUCTOR ? e.INSTRUCTOR.toUpperCase().trim() : "")
+      .filter(i => {
+        if (!i) return false;
+        const upper = i.toUpperCase().trim();
+        return upper !== 'UNASSIGNED' && 
+               upper !== '(UNASSIGNED)' && 
+               upper !== 'TBD' ;
+      })
+  )
+);
 
   Object.values(examsBySlot).forEach(examsInSlot => {
     const busyProctors = new Set<string>();
 
     examsInSlot.forEach(exam => {
+
+        // ⭐ NEW: If this is a continuation of a multi-slot exam, use the same proctor
+  if (exam.IS_MULTI_SLOT && exam.SLOT_INDEX > 0) {
+    // Find the first slot of this exam
+    const firstSlotExam = this.generatedSchedule.find(e => 
+      e.CODE === exam.CODE && 
+      e.IS_MULTI_SLOT && 
+      e.SLOT_INDEX === 0
+    );
+    
+    if (firstSlotExam && firstSlotExam.PROCTOR) {
+      exam.PROCTOR = firstSlotExam.PROCTOR;
+      stats.assigned++;
+      return; // Skip normal assignment logic
+    }
+  }
+
       const examSubject = exam.SUBJECT_ID ? exam.SUBJECT_ID.toUpperCase().trim() : "";
       const examDept = exam.DEPT ? exam.DEPT.toUpperCase().trim() : "";
       const instructorUpper = exam.INSTRUCTOR ? exam.INSTRUCTOR.toUpperCase().trim() : "";
+
+
+      if (!instructorUpper || 
+      instructorUpper === 'UNASSIGNED' || 
+      instructorUpper === '(UNASSIGNED)' ||
+      instructorUpper === 'TBD') {
+    exam.PROCTOR = 'TBD';
+    exam.HAS_CONFLICT = true;
+    stats.conflict++;
+    return; // Skip to next exam
+  }
+
 
       if (!busyProctors.has(instructorUpper)) {
         exam.PROCTOR = exam.INSTRUCTOR;
@@ -4648,7 +5698,7 @@ async autoAssignAllProctors() {
 
   await this.precomputeAllProctorSuggestions();
   this.computeFilteredProctorList();
-
+this.detectProctorConflicts();
   Swal.close();
 
   const message = `
@@ -4746,6 +5796,7 @@ async viewProctorAssignments() {
   console.log(`  - ${this.generatedSchedule.length} total exams`);
   console.log(`  - ${this._filteredProctorList.length} displayed`);
   
+    this.detectProctorConflicts();
   this.cd.detectChanges();
 }
 
@@ -4761,8 +5812,20 @@ clearProctorFilters() {
 // 14. Apply filters (debounced)
 applyProctorFilters() {
   this.computeFilteredProctorList();
+    this.executeFiltering();
+  this.cd.detectChanges();
 }
 
+onProctorSearchChange() {
+  if (this.filterDebounceTimer) {
+    clearTimeout(this.filterDebounceTimer);
+  }
+  
+  this.filterDebounceTimer = setTimeout(() => {
+    this.executeFiltering();
+    this.cd.detectChanges();
+  }, 300);
+}
 // 15. Toggle suggestions
 onSmartSuggestionsToggle(event: any) {
   this.cd.detectChanges();
@@ -4827,6 +5890,35 @@ ngAfterViewInit() {
   console.log('generatedSchedule:', this.generatedSchedule ? this.generatedSchedule.length : 0);
   console.log('filteredProctorListEnhanced:', this.filteredProctorListEnhanced ? this.filteredProctorListEnhanced.length : 0);
 }
+
+
+// Get merged time slot for display (used in both Generated and Proctor views)
+getMergedSlotForDisplay(exam: ScheduledExam): string {
+  // If not multi-slot, return regular slot
+  if (!exam.IS_MULTI_SLOT) {
+    return exam.SLOT;
+  }
+  
+  // Find all slots for this exam
+  const allSlots = this.generatedSchedule
+    .filter(e => e.CODE === exam.CODE && e.IS_MULTI_SLOT)
+    .sort((a, b) => (a.SLOT_INDEX || 0) - (b.SLOT_INDEX || 0))
+    .map(e => e.SLOT);
+  
+  if (allSlots.length <= 1) {
+    return exam.SLOT;
+  }
+  
+  // Merge the time range
+  const firstSlot = allSlots[0];
+  const lastSlot = allSlots[allSlots.length - 1];
+  
+  const startTime = firstSlot.split('-')[0].trim();
+  const endTime = lastSlot.split('-')[1].trim();
+  
+  return `${startTime}-${endTime}`;
+}
+
 
 
 }
